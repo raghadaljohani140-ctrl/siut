@@ -46,6 +46,12 @@ test('falls back to the HTML part and ignores non-alert mail', () => {
   assert.equal(p.jobs[0].company, 'Acme Arabia');
   assert.equal(p.jobs[0].city, 'Madinah, Saudi Arabia');
   assert.equal(parseAlertEmail(alertEmail({ from: 'Someone <friend@gmail.com>', jobs: JOBS })).alert, false);
+  // An alert forwarded from Hotmail: sender is the Hotmail address, the body quotes LinkedIn's sender
+  const fwd = alertEmail({ from: 'Raghad <A777999h@hotmail.com>', jobs: JOBS }).toString('latin1')
+    .replace('Content-Transfer-Encoding: quoted-printable\r\n\r\n', 'Content-Transfer-Encoding: quoted-printable\r\n\r\nFrom: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>\r\n\r\n');
+  const pf = parseAlertEmail(Buffer.from(fwd, 'latin1'));
+  assert.equal(pf.alert, true);
+  assert.equal(pf.jobs.length, 3);
 });
 
 // A tiny fake IMAP server speaking just enough of the protocol.
@@ -115,7 +121,7 @@ test('end to end over IMAP: adds jobs, filters, dedupes, never stores the passwo
     assert.equal(rows[0].posted_at, '2026-12-10');
     assert.equal(r.filtered, 1); // Sales Executive
     assert.ok(seen.some((l) => l.includes('EXAMINE "[Gmail]/All Mail"')));
-    assert.ok(seen.some((l) => /SEARCH SINCE \d+-[A-Z][a-z]{2}-2026 FROM "linkedin.com"/.test(l)));
+    assert.ok(seen.some((l) => /SEARCH SINCE \d+-[A-Z][a-z]{2}-2026 OR FROM "linkedin.com" TEXT "jobalerts-noreply@linkedin.com"/.test(l)));
 
     const r2 = await js.runForUser(db, 1, { ...opts, now: new Date('2026-12-14T06:00:00Z') });
     assert.equal(r2.added, 0);
