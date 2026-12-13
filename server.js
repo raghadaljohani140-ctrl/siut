@@ -19,6 +19,7 @@ const AI = { apiKey: process.env.ANTHROPIC_API_KEY || '', model: process.env.AI_
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATUSES = ['saved', 'ready', 'applied', 'interview', 'offer', 'rejected'];
 const MAX_BODY = 1024 * 1024;
+const BUILD = Date.now().toString(36);
 
 function loadEnv(file) {
   if (!fs.existsSync(file)) return;
@@ -242,6 +243,8 @@ function createApp(db) {
     fs.readFile(file, (err, data) => {
       if (err) return send(res, 404, 'Not found', { 'content-type': 'text/plain; charset=utf-8' });
       const ext = path.extname(file);
+      // Version asset URLs so phones always load the latest JS/CSS after a deploy.
+      if (ext === '.html') data = data.toString('utf8').replace(/\/(app\.js|style\.css)"/g, `/$1?v=${BUILD}"`);
       send(res, 200, req.method === 'HEAD' ? '' : data, {
         'content-type': TYPES[ext] || 'application/octet-stream',
         'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
