@@ -31,7 +31,7 @@ function loadEnv(file) {
   }
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png' };
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -74,7 +74,14 @@ const sessionCookie = (token, maxAge) =>
   `sid=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${SECURE_COOKIE ? '; Secure' : ''}`;
 
 const str = (v, max = 20000) => String(v ?? '').trim().slice(0, max);
-const clientIp = (req) => String(req.headers['x-real-ip'] || req.socket.remoteAddress || '');
+// Behind Caddy/Nginx on this machine the socket address is 127.0.0.1; the proxy appends the real client
+// address as the last X-Forwarded-For entry (anything earlier in that header is client-supplied).
+function clientIp(req) {
+  const remote = String(req.socket.remoteAddress || '');
+  const local = /^(127\.|::1$|::ffff:127\.)/.test(remote);
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  return local && xff.length ? xff[xff.length - 1] : remote;
+}
 
 function cleanUrl(u) {
   const s = str(u, 2000);
@@ -135,6 +142,7 @@ function createApp(db) {
       const b = await readBody(req);
       const u = db.prepare('SELECT * FROM users WHERE email = ?').get(str(b.email, 200).toLowerCase());
       if (!u || !auth.verifyPassword(String(b.password || ''), u.pass_hash)) throw new HttpError(401, 'البريد أو كلمة المرور غير صحيحة');
+      auth.clearLimit('login:' + clientIp(req)); // only failed attempts count towards the limit
       const s = auth.createSession(db, u.id);
       return json(res, 200, { user: { id: u.id, email: u.email, name: u.name } }, { 'set-cookie': sessionCookie(s.token, s.maxAge) });
     }
@@ -180,7 +188,7 @@ function createApp(db) {
         const title = str(b.title, 300);
         if (!title) throw new HttpError(400, 'المسمى الوظيفي مطلوب');
         const description = str(b.description, 20000);
-        const m = matchJob(description, getProfile(user.id).cv_text);
+        const m = matchJob(description, getProfile(user.id).cv_text, { company: str(b.company, 300) });
         const r = db.prepare(`INSERT INTO jobs (user_id, title, company, url, description, questions, score, matched, missing)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(user.id, title, str(b.company, 300), cleanUrl(b.url), description, str(b.questions, 8000), m.score, JSON.stringify(m.matched), JSON.stringify(m.missing));
         return json(res, 201, jobOut(getJob(user.id, r.lastInsertRowid)));
@@ -213,7 +221,7 @@ function createApp(db) {
       if (m[2] && method === 'POST') {
         const profile = getProfile(user.id);
         if (!profile.cv_text) throw new HttpError(400, 'أضف نص سيرتك الذاتية في الملف الشخصي أولاً');
-        const match = matchJob(job.description, profile.cv_text);
+        const match = matchJob(job.description, profile.cv_text, { company: job.company });
         const g = await generate(job, profile, match, AI);
         db.prepare(`UPDATE jobs SET score = ?, matched = ?, missing = ?, summary = ?, cover_letter = ?, answers = ?,
           status = CASE WHEN status IN ('saved', 'found') THEN 'ready' ELSE status END, updated_at = datetime('now') WHERE id = ?`)
@@ -235,7 +243,7 @@ function createApp(db) {
         }
         if (!next.title) throw new HttpError(400, 'المسمى الوظيفي مطلوب');
         if (b.description !== undefined) {
-          const mm = matchJob(next.description, getProfile(user.id).cv_text);
+          const mm = matchJob(next.description, getProfile(user.id).cv_text, { company: next.company });
           next.score = mm.score; next.matched = JSON.stringify(mm.matched); next.missing = JSON.stringify(mm.missing);
         }
         db.prepare(`UPDATE jobs SET title=?, company=?, url=?, description=?, questions=?, summary=?, cover_letter=?, notes=?, follow_up_on=?, answers=?, status=?, applied_at=?, score=?, matched=?, missing=?, updated_at=datetime('now') WHERE id=?`)

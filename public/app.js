@@ -3,9 +3,28 @@
   const $ = (s, el = document) => el.querySelector(s);
   const app = $('#app');
   const STATUS = { found: 'مقترحة', saved: 'محفوظة', ready: 'جاهزة للتقديم', applied: 'تم التقديم', interview: 'مقابلة', offer: 'عرض وظيفي', rejected: 'مرفوضة' };
+  const APPLIED = ['applied', 'interview', 'offer', 'rejected'];
   let me = null;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // Dates: Gregorian calendar, Arabic month names, Western digits (same digits as the rest of the app).
+  const DATE_FMT = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+  const DATETIME_FMT = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+  function parseDay(s) {
+    const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  }
+  function fmtDay(s) {
+    const d = parseDay(s);
+    if (!d) return '';
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - d) / 86400e3);
+    if (diff === 0) return 'اليوم';
+    if (diff === 1) return 'أمس';
+    return DATE_FMT.format(d);
+  }
+  const fmtDateTime = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : DATETIME_FMT.format(d); };
 
   async function api(path, opts = {}) {
     const res = await fetch('/api' + path, {
@@ -15,13 +34,13 @@
       credentials: 'same-origin',
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) { const e = new Error(data.error || 'حدث خطأ'); e.status = res.status; throw e; }
+    if (!res.ok) { const e = new Error(data.error || 'حدث خطأ، حاول مرة أخرى'); e.status = res.status; throw e; }
     return data;
   }
 
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2200);
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2400);
   }
 
   async function copy(text) {
@@ -32,10 +51,38 @@
 
   function busy(btn, on) { if (btn) { btn.disabled = on; if (on) { btn.dataset.t = btn.textContent; btn.textContent = '...'; } else if (btn.dataset.t) btn.textContent = btn.dataset.t; } }
   const scoreClass = (s) => (s >= 70 ? 'high' : s >= 40 ? 'mid' : '');
+  const sourceLabel = (src) => (src === 'linkedin' ? 'LinkedIn' : String(src || ''));
+
+  // English text (cover letters, answers, ads) must read left-to-right inside the Arabic page.
+  function autoDir() {
+    app.querySelectorAll('textarea, input:not([type=checkbox]):not([type=file]):not([type=number]):not([type=date])')
+      .forEach((el) => { if (!el.hasAttribute('dir')) el.setAttribute('dir', 'auto'); });
+  }
 
   function setNav() {
     $('#nav').classList.toggle('hidden', !me);
-    document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === location.hash));
+    const h = location.hash || '#/jobs';
+    document.querySelectorAll('#nav a').forEach((a) => {
+      const href = a.getAttribute('href');
+      a.classList.toggle('active', href === h || (href === '#/jobs' && /^#\/jobs\/\d+$/.test(h)));
+    });
+  }
+
+  function meta(j, { full = false } = {}) {
+    const parts = [];
+    if (j.company) parts.push(`<span class="wrap"><bdi>${esc(j.company)}</bdi></span>`);
+    if (j.city) parts.push(`<span class="wrap">📍 <bdi>${esc(j.city)}</bdi></span>`);
+    if (j.posted_at) parts.push(`<span>${j.source ? 'وصلت' : 'أُضيفت'} ${esc(fmtDay(j.posted_at))}</span>`);
+    if (j.source && full) parts.push(`<span>المصدر: ${esc(sourceLabel(j.source))}</span>`);
+    if (j.applied_at) parts.push(`<span>قُدّم ${esc(fmtDay(j.applied_at))}</span>`);
+    if (j.follow_up_on) parts.push(`<span>متابعة ${esc(fmtDay(j.follow_up_on))}</span>`);
+    return `<div class="meta">${parts.join('')}</div>`;
+  }
+
+  function scoreHtml(j) {
+    return j.description
+      ? `<div class="score ${scoreClass(j.score)}" title="نسبة التطابق مع سيرتك">${j.score}%</div>`
+      : '<div class="score none" title="أضف وصف الوظيفة لحساب التطابق">—</div>';
   }
 
   // ---------- Views ----------
@@ -44,13 +91,13 @@
     app.innerHTML = `
       <div class="card auth">
         <h1>${reg ? 'إنشاء حساب' : 'تسجيل الدخول'}</h1>
-        <p class="muted">سيوت يجهّز لك سيرة مخصصة وخطاب تقديم وإجابات أسئلة الفرز لكل وظيفة، وأنت تضغط «إرسال» بنفسك.</p>
+        <p class="muted">سيوت يجمع لك وظائف لينكدإن، ويجهّز لكل وظيفة خطاب تقديم وإجابات أسئلة الفرز، وأنت تضغط «إرسال» بنفسك.</p>
         <form id="f">
           ${reg ? '<label for="name">الاسم</label><input id="name" required autocomplete="name">' : ''}
           <label for="email">البريد الإلكتروني</label><input id="email" type="email" required autocomplete="email" dir="ltr">
-          <label for="password">كلمة المرور</label><input id="password" type="password" required minlength="${reg ? 8 : 1}" autocomplete="${reg ? 'new-password' : 'current-password'}" dir="ltr">
+          <label for="password">كلمة المرور${reg ? ' (8 أحرف على الأقل)' : ''}</label><input id="password" type="password" required minlength="${reg ? 8 : 1}" autocomplete="${reg ? 'new-password' : 'current-password'}" dir="ltr">
           <div class="err" id="err"></div>
-          <button class="btn mt" type="submit">${reg ? 'إنشاء الحساب' : 'دخول'}</button>
+          <button class="btn block" type="submit">${reg ? 'إنشاء الحساب' : 'دخول'}</button>
         </form>
         <p class="muted mt">${reg ? 'لديك حساب؟ <a href="#/login">سجّل الدخول</a>' : 'ليس لديك حساب؟ <a href="#/register">أنشئ حساباً</a>'}</p>
       </div>`;
@@ -61,7 +108,7 @@
         const body = { email: $('#email').value, password: $('#password').value };
         if (reg) body.name = $('#name').value;
         const r = await api(reg ? '/register' : '/login', { method: 'POST', body });
-        me = null; // route() reloads the user and AI status from /api/me
+        me = null; // route() reloads the user from /api/me
         if (!r.user) throw new Error('حدث خطأ');
         location.hash = reg ? '#/profile' : '#/jobs';
       } catch (err) { $('#err').textContent = err.message; }
@@ -73,35 +120,38 @@
   async function viewJobs() {
     const [jobs, stats] = await Promise.all([api('/jobs'), api('/stats')]);
     const list = filter === 'all' ? jobs : jobs.filter((j) => j.status === filter);
+    const applied = APPLIED.reduce((n, k) => n + (stats[k] || 0), 0);
     app.innerHTML = `
-      <div class="row spread"><h1>طلباتي</h1><a class="btn" href="#/jobs/new">+ وظيفة جديدة</a></div>
+      <div class="row spread"><h1>طلباتي</h1><a class="btn small" href="#/jobs/new">+ وظيفة جديدة</a></div>
       <div class="stats">
-        <div class="stat"><b>${jobs.length}</b><span class="muted">كل الوظائف</span></div>
-        <div class="stat"><b>${stats.applied + stats.interview + stats.offer + stats.rejected}</b><span class="muted">قدّمت عليها</span></div>
-        <div class="stat"><b>${stats.interview}</b><span class="muted">مقابلات</span></div>
-        <div class="stat"><b>${stats.offer}</b><span class="muted">عروض</span></div>
+        <div class="stat"><b>${stats.found || 0}</b><span class="muted">مقترحة</span></div>
+        <div class="stat"><b>${applied}</b><span class="muted">قدّمت عليها</span></div>
+        <div class="stat"><b>${stats.interview || 0}</b><span class="muted">مقابلات</span></div>
+        <div class="stat"><b>${stats.offer || 0}</b><span class="muted">عروض</span></div>
       </div>
-      <div class="tabs">
-        <button class="tab ${filter === 'all' ? 'on' : ''}" data-f="all">الكل</button>
+      <div class="tabs" role="tablist">
+        <button class="tab ${filter === 'all' ? 'on' : ''}" data-f="all">الكل (${jobs.length})</button>
         ${Object.entries(STATUS).map(([k, v]) => `<button class="tab ${filter === k ? 'on' : ''}" data-f="${k}">${v} (${stats[k] || 0})</button>`).join('')}
       </div>
       ${list.length ? list.map((j) => `
         <a class="card job" href="#/jobs/${j.id}">
           <div>
-            <h3>${esc(j.title)}<span class="badge">${STATUS[j.status]}</span></h3>
-            <div class="muted">${esc(j.company || '—')}${j.city ? ` · ${esc(j.city)}` : ''}${j.posted_at ? ` · نُشرت ${esc(j.posted_at)}` : ''}${j.source ? ` · ${esc(sourceLabel(j.source))}` : ''}${j.closed ? ' · <b>مغلقة</b>' : ''}${j.follow_up_on ? ` · متابعة: ${esc(j.follow_up_on)}` : ''}${j.applied_at ? ` · قُدّم في ${esc(j.applied_at)}` : ''}</div>
+            <h3><bdi>${esc(j.title)}</bdi></h3>
+            <div class="badges"><span class="badge ${j.status === 'found' ? 'found' : ''}">${STATUS[j.status]}</span>${j.closed ? '<span class="badge closed">مغلقة</span>' : ''}</div>
+            ${meta(j)}
           </div>
-          <div class="score ${scoreClass(j.score)}" title="نسبة التطابق">${j.score}%</div>
-        </a>`).join('') : `
+          ${scoreHtml(j)}
+        </a>`).join('') : (jobs.length ? '<div class="card empty"><p class="muted">لا توجد وظائف بهذه الحالة.</p></div>' : `
         <div class="card empty">
           <h2>لا توجد وظائف بعد</h2>
           <ol class="steps">
-            <li>أضف نص سيرتك الذاتية في <a href="#/profile">ملفي</a></li>
-            <li>انسخ وصف الوظيفة من لينكدإن وألصقه في <a href="#/jobs/new">وظيفة جديدة</a></li>
-            <li>اضغط «جهّز التقديم» ثم انسخ المحتوى وقدّم بنفسك</li>
+            <li>ارفع سيرتك الذاتية في <a href="#/profile">ملفي</a></li>
+            <li>اربط تنبيهات لينكدإن من <a href="#/search">وظائف لينكدإن</a> لتصلك الوظائف تلقائياً، أو أضف وظيفة من <a href="#/jobs/new">وظيفة جديدة</a></li>
+            <li>افتح الوظيفة واضغط «جهّز التقديم»، ثم قدّم بنفسك</li>
           </ol>
-        </div>`}`;
+        </div>`)}`;
     app.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.f; viewJobs(); }));
+    const on = app.querySelector('.tab.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   async function viewProfile() {
@@ -111,37 +161,38 @@
       <h1>ملفي</h1>
       <form id="f">
         <div class="card">
+          <h2>السيرة الذاتية</h2>
+          <p class="muted">ارفع ملف سيرتك (PDF أو Word) ويُقرأ تلقائياً، أو الصق النص يدوياً. تقدر ترفع نسخة عربية ونسخة إنجليزية.</p>
+          <label class="btn accent upload" for="cvfile">📄 رفع ملف السيرة الذاتية</label>
+          <input id="cvfile" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
+          <p class="muted" id="cvstatus"></p>
+          <textarea id="cv_text" class="tall" dir="auto" placeholder="نص السيرة الذاتية">${esc(p.cv_text)}</textarea>
+        </div>
+        <div class="card">
           <h2>البيانات الأساسية</h2>
           <div class="grid2">
             ${field('full_name', 'الاسم الكامل')}
-            ${field('headline', 'المسمى المهني', 'placeholder="مثال: محاسب أول"')}
+            ${field('headline', 'المسمى المهني', 'placeholder="مثال: IT Support Specialist"')}
             ${field('contact_email', 'البريد', 'type="email" dir="ltr"')}
-            ${field('phone', 'الجوال', 'dir="ltr"')}
+            ${field('phone', 'الجوال', 'dir="ltr" inputmode="tel"')}
             ${field('linkedin_url', 'رابط لينكدإن', 'dir="ltr" placeholder="https://www.linkedin.com/in/..."')}
             ${field('city', 'المدينة')}
           </div>
         </div>
         <div class="card">
           <h2>إجابات جاهزة لأسئلة الفرز</h2>
-          <p class="muted">تُستخدم تلقائياً للإجابة على الأسئلة المتكررة في نماذج التقديم.</p>
+          <p class="muted">تُستخدم للإجابة على الأسئلة المتكررة في نماذج التقديم.</p>
           <div class="grid2">
-            ${field('years_experience', 'سنوات الخبرة', 'placeholder="مثال: 5 سنوات"')}
-            ${field('expected_salary', 'الراتب المتوقع', 'placeholder="مثال: 12,000 ريال"')}
-            ${field('notice_period', 'فترة الإشعار / موعد الالتحاق', 'placeholder="مثال: شهر واحد"')}
-            ${field('work_authorization', 'الجنسية / الإقامة / نقل الكفالة', 'placeholder="مثال: سعودي"')}
+            ${field('years_experience', 'سنوات الخبرة', 'placeholder="مثال: 2 أو حديثة تخرج"')}
+            ${field('expected_salary', 'الراتب المتوقع', 'placeholder="مثال: 8,000 ريال"')}
+            ${field('notice_period', 'موعد الالتحاق', 'placeholder="مثال: فوراً"')}
+            ${field('work_authorization', 'الجنسية / الإقامة', 'placeholder="مثال: سعودية"')}
           </div>
         </div>
-        <div class="card">
-          <h2>نص السيرة الذاتية</h2>
-          <p class="muted">ارفع ملف سيرتك (PDF أو Word) ويُقرأ تلقائياً، أو الصق النص يدوياً. يُستخدم لحساب التطابق وكتابة المحتوى المخصص.</p>
-          <label class="btn accent upload" for="cvfile">📄 رفع ملف السيرة الذاتية</label>
-          <input id="cvfile" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
-          <p class="muted" id="cvstatus"></p>
-          <textarea id="cv_text" class="tall" dir="auto">${esc(p.cv_text)}</textarea>
-        </div>
-        <button class="btn" type="submit">حفظ</button>
+        <button class="btn block" type="submit">حفظ</button>
         <div class="err" id="err"></div>
-      </form>`;
+      </form>
+      <div class="logout"><button class="btn secondary small" id="logout" type="button">تسجيل الخروج</button></div>`;
     $('#cvfile').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -170,30 +221,35 @@
     $('#f').addEventListener('submit', async (e) => {
       e.preventDefault();
       const body = {};
-      app.querySelectorAll('input:not([type=file]), textarea').forEach((el) => { body[el.id] = el.value; });
+      app.querySelectorAll('#f input:not([type=file]), #f textarea').forEach((el) => { body[el.id] = el.value; });
       busy(e.submitter, true);
       try { await api('/profile', { method: 'PUT', body }); toast('تم الحفظ ✓'); $('#err').textContent = ''; }
       catch (err) { $('#err').textContent = err.message; }
       busy(e.submitter, false);
     });
+    $('#logout').addEventListener('click', async () => {
+      await api('/logout', { method: 'POST', body: {} }).catch(() => {});
+      me = null; location.hash = '#/login';
+    });
   }
 
   function viewNewJob() {
     app.innerHTML = `
-      <h1>وظيفة جديدة</h1>
+      <h1>إضافة وظيفة</h1>
+      <p class="muted">لوظيفة وجدتها بنفسك. وظائف تنبيهات لينكدإن تُضاف تلقائياً.</p>
       <form id="f" class="card">
         <div class="grid2">
           <div><label for="title">المسمى الوظيفي *</label><input id="title" required></div>
           <div><label for="company">الشركة</label><input id="company"></div>
         </div>
-        <label for="url">رابط الوظيفة (لينكدإن أو موقع الشركة)</label>
+        <label for="url">رابط الوظيفة</label>
         <input id="url" type="url" dir="ltr" placeholder="https://www.linkedin.com/jobs/view/...">
         <label for="description">وصف الوظيفة</label>
-        <textarea id="description" class="tall" placeholder="انسخ وصف الوظيفة كاملاً من صفحة الإعلان"></textarea>
+        <textarea id="description" class="tall" placeholder="انسخ وصف الوظيفة كاملاً من صفحة الإعلان والصقه هنا"></textarea>
         <label for="questions">أسئلة نموذج التقديم (اختياري — سؤال في كل سطر)</label>
-        <textarea id="questions" placeholder="How many years of experience do you have with Excel?&#10;هل أنت مستعد للعمل في الرياض؟"></textarea>
+        <textarea id="questions" placeholder="مثال: كم سنة خبرتك في الدعم الفني؟"></textarea>
         <div class="err" id="err"></div>
-        <button class="btn mt" type="submit">حفظ وحساب التطابق</button>
+        <button class="btn block mt" type="submit">حفظ وحساب التطابق</button>
       </form>`;
     $('#f').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -209,18 +265,51 @@
   async function viewJob(id) {
     const j = await api('/jobs/' + id);
     const prepared = Boolean(j.cover_letter);
+    const isApplied = APPLIED.includes(j.status);
     app.innerHTML = `
-      <div class="row spread">
-        <div><h1>${esc(j.title)}</h1><div class="muted">${esc(j.company || '')}${j.city ? ` · ${esc(j.city)}` : ''}${j.posted_at ? ` · نُشرت ${esc(j.posted_at)}` : ''}${j.source ? ` · المصدر: ${esc(sourceLabel(j.source))}` : ''}</div>
-        ${j.closed ? '<p class="notice">هذه الوظيفة لم تعد منشورة في مصدرها — غالباً أُغلق التقديم.</p>' : ''}</div>
-        <div class="score ${scoreClass(j.score)}" title="نسبة التطابق">${j.score}%</div>
+      <div class="jobhead">
+        <div>
+          <h1><bdi>${esc(j.title)}</bdi></h1>
+          ${meta(j, { full: true })}
+        </div>
+        ${scoreHtml(j)}
+      </div>
+      ${j.closed ? '<p class="notice">هذه الوظيفة قديمة وغالباً أُغلق التقديم عليها.</p>' : ''}
+      <div class="actions">
+        ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${j.source === 'linkedin' || /linkedin\.com/.test(j.url) ? 'فتح في لينكدإن ↗' : 'فتح صفحة الوظيفة ↗'}</a>` : ''}
+        <button class="btn accent" id="applied" ${isApplied ? 'disabled' : ''}>${isApplied ? 'تم التقديم ✓' : 'قدّمت عليها ✓'}</button>
+      </div>
+
+      <div class="card">
+        <h2>التطابق مع سيرتك</h2>
+        ${j.description ? `
+          ${j.matched.length ? `<p class="muted">موجود في سيرتك:</p><div class="chips">${j.matched.map((k) => `<span class="chip" dir="auto">${esc(k)}</span>`).join('')}</div>` : ''}
+          ${j.missing.length ? `<p class="muted mt">مطلوب في الوظيفة وغير موجود في سيرتك (أضف ما ينطبق عليك فعلاً):</p><div class="chips">${j.missing.map((k) => `<span class="chip miss" dir="auto">${esc(k)}</span>`).join('')}</div>` : ''}
+          ${!j.matched.length && !j.missing.length ? '<p class="muted">لم أجد كلمات مفتاحية واضحة في الوصف.</p>' : ''}` : `
+          <p class="muted">${j.source ? 'تنبيه لينكدإن لا يحتوي وصف الوظيفة.' : ''} افتح الوظيفة وانسخ وصفها والصقه هنا لحساب التطابق وكتابة خطاب أدق:</p>
+          <textarea id="quickdesc" placeholder="الصق وصف الوظيفة هنا"></textarea>
+          <button class="btn mt" id="saveQuick">احسب التطابق</button>`}
       </div>
 
       <div class="card">
         <div class="row spread">
-          <h2>الحالة</h2>
-          <select id="status" aria-label="الحالة">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${j.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <h2 class="flat">تجهيز التقديم</h2>
+          <button class="btn accent" id="gen">${prepared ? 'أعد التجهيز' : 'جهّز التقديم'}</button>
         </div>
+        ${prepared ? `
+          <label>ملخص مهني مخصص</label>
+          <div class="copybox"><button class="btn secondary small" data-copy="summary">نسخ</button><textarea id="summary">${esc(j.summary)}</textarea></div>
+          <label>خطاب التقديم</label>
+          <div class="copybox"><button class="btn secondary small" data-copy="cover_letter">نسخ</button><textarea id="cover_letter" class="tall">${esc(j.cover_letter)}</textarea></div>
+          ${j.answers.length ? `<label>إجابات أسئلة الفرز</label>${j.answers.map((a, i) => `
+            <div class="qa"><div class="muted" dir="auto">${esc(a.question)}</div>
+            <div class="copybox"><button class="btn secondary small" data-copy="ans${i}">نسخ</button><textarea id="ans${i}" data-q="${esc(a.question)}" placeholder="اكتب إجابتك">${esc(a.answer)}</textarea></div></div>`).join('')}` : ''}
+          <button class="btn secondary small mt" id="saveText">حفظ التعديلات</button>` : '<p class="muted flat">يكتب لك ملخصاً مهنياً وخطاب تقديم مخصصاً لهذه الوظيفة، وإجابات لأسئلة النموذج إن أضفتها.</p>'}
+      </div>
+
+      <div class="card">
+        <h2>الحالة والمتابعة</h2>
+        <select id="status" aria-label="الحالة">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${j.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
         <div class="grid2">
           <div><label for="follow_up_on">تاريخ المتابعة</label><input id="follow_up_on" type="date" value="${esc(j.follow_up_on)}"></div>
           <div><label for="notes">ملاحظات</label><input id="notes" value="${esc(j.notes)}"></div>
@@ -228,47 +317,9 @@
         <button class="btn secondary small mt" id="saveMeta">حفظ</button>
       </div>
 
-      <div class="card">
-        <h2>التطابق مع سيرتك</h2>
-        ${j.source && !j.description ? '<p class="notice">التنبيه لا يحتوي وصف الوظيفة، فالنسبة محسوبة من المسمى فقط. للدقة: افتح الوظيفة في لينكدإن وانسخ وصفها في «وصف الوظيفة والأسئلة» بالأسفل.</p>' : ''}
-        ${j.matched.length ? `<p class="muted">موجود في سيرتك:</p><div class="chips">${j.matched.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
-        ${j.missing.length ? `<p class="muted mt">كلمات مهمة غير موجودة في سيرتك (أضف ما ينطبق عليك فعلاً):</p><div class="chips">${j.missing.map((k) => `<span class="chip miss">${esc(k)}</span>`).join('')}</div>` : ''}
-        ${!j.matched.length && !j.missing.length ? '<p class="muted">أضف وصف الوظيفة ونص سيرتك لحساب التطابق.</p>' : ''}
-      </div>
-
-      <div class="card">
-        <div class="row spread">
-          <h2>تجهيز التقديم</h2>
-          <button class="btn accent" id="gen">${prepared ? 'أعد التجهيز' : 'جهّز التقديم'}</button>
-        </div>
-        ${me && !window.__ai ? '<p class="notice">يعمل حالياً بالقوالب الذكية. لتفعيل الكتابة بالذكاء الاصطناعي أضف مفتاح ANTHROPIC_API_KEY في إعدادات الخادم.</p>' : ''}
-        ${prepared ? `
-          <label>ملخص مهني مخصص</label>
-          <div class="copybox"><button class="btn secondary small" data-copy="summary">نسخ</button><textarea id="summary">${esc(j.summary)}</textarea></div>
-          <label>خطاب التقديم</label>
-          <div class="copybox"><button class="btn secondary small" data-copy="cover_letter">نسخ</button><textarea id="cover_letter" class="tall">${esc(j.cover_letter)}</textarea></div>
-          ${j.answers.length ? `<label>إجابات أسئلة الفرز</label>${j.answers.map((a, i) => `
-            <div class="qa"><div class="muted">${esc(a.question)}</div>
-            <div class="copybox"><button class="btn secondary small" data-copy="ans${i}">نسخ</button><textarea id="ans${i}" data-q="${esc(a.question)}">${esc(a.answer)}</textarea></div></div>`).join('')}` : ''}
-          <button class="btn secondary small mt" id="saveText">حفظ التعديلات</button>` : '<p class="muted">اضغط «جهّز التقديم» لإنشاء ملخص مخصص وخطاب تقديم وإجابات للأسئلة.</p>'}
-      </div>
-
-      <div class="card">
-        <h2>قدّم الآن</h2>
-        <ol class="steps">
-          <li>انسخ المحتوى الذي تحتاجه من الأعلى</li>
-          <li>افتح الوظيفة وأكمل النموذج بنفسك</li>
-          <li>بعد الإرسال اضغط «تم التقديم» ليُحفظ في متابعتك</li>
-        </ol>
-        <div class="row mt">
-          ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${j.source === 'linkedin' ? 'فتح الوظيفة في لينكدإن ↗' : 'فتح صفحة الوظيفة ↗'}</a>` : '<span class="muted">لا يوجد رابط للوظيفة</span>'}
-          <button class="btn accent" id="applied" ${j.status === 'applied' ? 'disabled' : ''}>تم التقديم ✓</button>
-        </div>
-      </div>
-
-      <details class="card"><summary>وصف الوظيفة والأسئلة (تعديل)</summary>
-        <label for="description">الوصف</label><textarea id="description" class="tall">${esc(j.description)}</textarea>
-        <label for="questions">الأسئلة (سؤال في كل سطر)</label><textarea id="questions">${esc(j.questions)}</textarea>
+      <details class="card"><summary>تعديل الوصف والأسئلة والرابط</summary>
+        <label for="description">وصف الوظيفة</label><textarea id="description" class="tall">${esc(j.description)}</textarea>
+        <label for="questions">أسئلة النموذج (سؤال في كل سطر)</label><textarea id="questions">${esc(j.questions)}</textarea>
         <label for="url">الرابط</label><input id="url" dir="ltr" value="${esc(j.url)}">
         <div class="row mt"><button class="btn secondary small" id="saveDesc">حفظ وإعادة حساب التطابق</button>
         <button class="btn danger small" id="del">حذف الوظيفة</button></div>
@@ -285,124 +336,139 @@
     $('#saveMeta').addEventListener('click', (e) => patch({ status: $('#status').value, follow_up_on: $('#follow_up_on').value, notes: $('#notes').value }, e.target).then((ok) => ok && viewJob(id)));
     $('#gen').addEventListener('click', async (e) => {
       busy(e.target, true);
-      try { const r = await api(`/jobs/${id}/generate`, { method: 'POST', body: {} }); toast(r.source === 'ai' ? 'تم التجهيز بالذكاء الاصطناعي ✓' : 'تم التجهيز ✓'); viewJob(id); }
+      try { const r = await api(`/jobs/${id}/generate`, { method: 'POST', body: {} }); toast(r.source === 'ai' ? 'تم التجهيز بالذكاء الاصطناعي ✓' : 'تم التجهيز ✓'); await viewJob(id); autoDir(); }
       catch (err) { toast(err.message); busy(e.target, false); }
     });
     if ($('#saveText')) $('#saveText').addEventListener('click', (e) => patch({
       summary: $('#summary').value, cover_letter: $('#cover_letter').value,
       answers: [...app.querySelectorAll('textarea[data-q]')].map((t) => ({ question: t.dataset.q, answer: t.value })),
     }, e.target));
-    $('#applied').addEventListener('click', async (e) => { if (await patch({ status: 'applied' }, e.target, 'تم تسجيل التقديم ✓')) viewJob(id); });
-    $('#saveDesc').addEventListener('click', async (e) => { if (await patch({ description: $('#description').value, questions: $('#questions').value, url: $('#url').value }, e.target)) viewJob(id); });
+    if ($('#saveQuick')) $('#saveQuick').addEventListener('click', async (e) => {
+      if (!$('#quickdesc').value.trim()) { toast('الصق وصف الوظيفة أولاً'); return; }
+      if (await patch({ description: $('#quickdesc').value }, e.target, 'تم حساب التطابق ✓')) { await viewJob(id); autoDir(); }
+    });
+    $('#applied').addEventListener('click', async (e) => { if (await patch({ status: 'applied' }, e.target, 'تم تسجيل التقديم ✓')) { await viewJob(id); autoDir(); } });
+    $('#saveDesc').addEventListener('click', async (e) => { if (await patch({ description: $('#description').value, questions: $('#questions').value, url: $('#url').value }, e.target)) { await viewJob(id); autoDir(); } });
     $('#del').addEventListener('click', async () => {
       if (!confirm('حذف هذه الوظيفة نهائياً؟')) return;
       await api('/jobs/' + id, { method: 'DELETE' }); toast('تم الحذف'); location.hash = '#/jobs';
     });
   }
 
-  function sourceLabel(src) {
-    return src === 'linkedin' ? 'LinkedIn' : String(src);
-  }
-
   async function viewSearch() {
     const s = await api('/search/settings');
     const r = s.last_result;
+    const connected = s.gmail_connected;
     app.innerHTML = `
-      <h1>وظائف لينكدإن التلقائية</h1>
-      <p class="muted">سيوت يقرأ إيميلات «تنبيهات الوظائف» التي يرسلها لينكدإن إلى بريدك، ويضيف كل وظيفة إلى «طلباتي» بحالة «مقترحة» مع رابطها في لينكدإن. سيوت لا يدخل موقع لينكدإن ولا يقدّم نيابة عنك.</p>
-      <div class="card">
-        <h2>الخطوات (مرة واحدة)</h2>
+      <h1>وظائف لينكدإن</h1>
+      ${connected ? `
+        <div class="okbox">✓ مربوط بـ <b dir="ltr">${esc(s.gmail_user)}</b> — سيوت يقرأ تنبيهات لينكدإن من هذا البريد تلقائياً مرة كل يوم، ويضيف الوظائف إلى «طلباتي» بحالة «مقترحة».</div>
+        <div class="card" id="result">${r ? resultHtml(r) : '<p class="muted">لم يُشغَّل الجلب بعد.</p>'}
+          <button class="btn accent block mt" id="runNow">اجلب الآن</button>
+        </div>` : `
+        <p class="muted">سيوت يقرأ إيميلات «تنبيهات الوظائف» التي يرسلها لينكدإن إلى بريدك، ويضيف كل وظيفة إلى «طلباتي» مع رابطها. سيوت لا يدخل موقع لينكدإن ولا يقدّم نيابة عنك.</p>`}
+      <details class="card" ${connected ? '' : 'open'}><summary>طريقة الربط (مرة واحدة)</summary>
         <ol class="steps">
-          <li>في لينكدإن: ابحث عن الوظيفة (مثل IT Support في المدينة المنورة) وفعّل <b>«تنبيه الوظائف»</b> مع إرسال التنبيهات إلى <b>البريد الإلكتروني</b> يومياً.</li>
-          <li>في حساب Google: فعّل التحقق بخطوتين، ثم أنشئ <b>كلمة مرور تطبيق</b> باسم SIUT من <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">صفحة كلمات مرور التطبيقات</a>.</li>
-          <li>اكتب عنوان Gmail وكلمة مرور التطبيق بالأسفل، ثم اضغط «احفظ وابحث الآن».</li>
+          <li>في لينكدإن: ابحث عن الوظيفة (مثل IT Support) واختر المدينة، ثم فعّل <b>«تنبيه الوظائف»</b> 🔔 ليُرسل إلى البريد يومياً.</li>
+          <li>في حساب Google نفسه: فعّل التحقق بخطوتين، ثم أنشئ <b>كلمة مرور تطبيق</b> من <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">صفحة كلمات مرور التطبيقات</a>.</li>
+          <li>اكتب عنوان Gmail وكلمة مرور التطبيق بالأسفل واضغط «حفظ».</li>
         </ol>
-      </div>
+      </details>
       <form id="f">
         <div class="card">
-          <h2>ربط Gmail ${s.gmail_connected ? '<span class="badge">✓ مربوط</span>' : ''}</h2>
-          <label for="gmail_user">عنوان Gmail الذي تصله تنبيهات لينكدإن</label>
+          <h2>حساب Gmail</h2>
+          <label for="gmail_user">البريد الذي تصله تنبيهات لينكدإن</label>
           <input id="gmail_user" type="email" dir="ltr" autocomplete="off" value="${esc(s.gmail_user)}" placeholder="name@gmail.com">
           <label for="gmail_pass">كلمة مرور التطبيق (16 حرفاً)</label>
-          <input id="gmail_pass" type="password" dir="ltr" autocomplete="new-password" placeholder="${s.gmail_connected ? 'محفوظة — اتركها فارغة للإبقاء عليها' : 'abcd efgh ijkl mnop'}">
-          <p class="muted">تُحفظ مشفّرة على الخادم، ويُستخدم الاتصال للقراءة فقط. تقدر تلغيها في أي وقت من حساب Google.</p>
-          ${s.gmail_connected ? '<button class="btn danger small" type="button" id="disconnect">فصل Gmail</button>' : ''}
+          <input id="gmail_pass" type="password" dir="ltr" autocomplete="new-password" placeholder="${connected ? 'محفوظة — اتركها فارغة للإبقاء عليها' : 'الصق كلمة مرور التطبيق هنا'}">
+          <p class="muted">تُحفظ مشفّرة، ويُستخدم الاتصال لقراءة تنبيهات لينكدإن فقط. تقدر تلغيها في أي وقت من حساب Google.</p>
+          ${connected ? '<button class="btn danger small" type="button" id="disconnect">فصل Gmail وإيقاف الجلب</button>' : ''}
         </div>
-        <div class="card">
-          <h2>التصفية</h2>
-          <label class="check"><input type="checkbox" id="enabled" ${s.enabled ? 'checked' : ''}> جلب الوظائف تلقائياً كل يوم</label>
-          <label for="keywords">الكلمات المفتاحية (اختياري — كلمة في كل سطر أو بفواصل)</label>
-          <textarea id="keywords" dir="auto" placeholder="IT Support&#10;Help Desk&#10;دعم فني">${esc(s.keywords)}</textarea>
-          <p class="muted">إذا كتبت كلمات، تُضاف فقط الوظائف التي يحتوي مسماها على إحداها. فارغة = كل وظائف التنبيهات.</p>
-          <label for="locations">المدن (اختياري)</label>
-          <input id="locations" dir="auto" value="${esc(s.locations)}" placeholder="Madinah, Riyadh, Saudi Arabia">
-          <label for="max_age_days">إخفاء الوظائف المقترحة بعد (يوم)</label>
+        <details class="card"><summary>تصفية الوظائف (اختياري)</summary>
+          <label for="keywords">الكلمات المفتاحية — كلمة في كل سطر</label>
+          <textarea id="keywords" placeholder="IT Support&#10;Help Desk&#10;دعم فني">${esc(s.keywords)}</textarea>
+          <p class="muted">تُضاف فقط الوظائف التي يحتوي مسماها على إحدى الكلمات. فارغة = كل وظائف التنبيهات.</p>
+          <label for="locations">المدن</label>
+          <input id="locations" value="${esc(s.locations)}" placeholder="Madinah, Riyadh, Saudi Arabia">
+          <label for="max_age_days">إخفاء الوظيفة المقترحة بعد (يوم)</label>
           <input id="max_age_days" type="number" min="1" max="90" value="${esc(s.max_age_days)}">
-          <p class="muted">تنبيهات لينكدإن لا تذكر متى تُغلق الوظيفة، لذلك تُعتبر الوظيفة المقترحة مغلقة بعد هذه المدة وتختفي من القائمة.</p>
-        </div>
-        <div class="row">
-          <button class="btn accent" type="submit">احفظ وابحث الآن</button>
-        </div>
+          <p class="muted">التنبيهات لا تذكر متى تُغلق الوظيفة، فتختفي المقترحة بعد هذه المدة.</p>
+        </details>
+        <button class="btn block" type="submit">${connected ? 'حفظ' : 'حفظ وربط Gmail'}</button>
         <div class="err" id="err"></div>
-      </form>
-      <div class="card mt" id="result">${r ? resultHtml(r) : '<p class="muted">لم يُشغَّل الجلب بعد.</p>'}</div>`;
+      </form>`;
 
     const body = () => ({
-      enabled: $('#enabled').checked, keywords: $('#keywords').value, locations: $('#locations').value,
-      max_age_days: $('#max_age_days').value, gmail_user: $('#gmail_user').value, gmail_pass: $('#gmail_pass').value,
+      keywords: $('#keywords').value, locations: $('#locations').value, max_age_days: $('#max_age_days').value,
+      gmail_user: $('#gmail_user').value, gmail_pass: $('#gmail_pass').value,
     });
+    const run = async (btn) => {
+      busy(btn, true);
+      const box = $('#result');
+      if (box) box.insertAdjacentHTML('afterbegin', '<p class="muted" id="running">جارٍ قراءة تنبيهات لينكدإن من بريدك...</p>');
+      try {
+        const res = await api('/search/run', { method: 'POST', body: {} });
+        toast(res.added ? `أُضيفت ${res.added} وظيفة ✓` : (res.errors.length ? 'راجع الرسالة' : 'لا توجد وظائف جديدة'));
+      } catch (err) { toast(err.message); }
+      busy(btn, false);
+      await viewSearch(); autoDir();
+    };
     $('#f').addEventListener('submit', async (e) => {
       e.preventDefault(); busy(e.submitter, true); $('#err').textContent = '';
+      const newPass = Boolean($('#gmail_pass').value.trim());
       try {
         const saved = await api('/search/settings', { method: 'PUT', body: body() });
-        $('#gmail_pass').value = '';
-        if (!saved.gmail_connected) { toast('تم الحفظ ✓'); busy(e.submitter, false); return viewSearch(); }
-        $('#result').innerHTML = '<p class="muted">جارٍ قراءة تنبيهات لينكدإن من بريدك...</p>';
-        const res = await api('/search/run', { method: 'POST', body: {} });
-        toast(res.added ? `أُضيفت ${res.added} وظيفة ✓` : (res.errors.length ? 'راجع الرسالة بالأسفل' : 'لا توجد وظائف جديدة'));
         busy(e.submitter, false);
-        return viewSearch();
-      } catch (err) { $('#err').textContent = err.message; }
-      busy(e.submitter, false);
+        if (saved.gmail_connected && newPass) { await viewSearch(); autoDir(); return run($('#runNow')); }
+        toast('تم الحفظ ✓'); await viewSearch(); autoDir();
+      } catch (err) { $('#err').textContent = err.message; busy(e.submitter, false); }
     });
+    if ($('#runNow')) $('#runNow').addEventListener('click', (e) => run(e.target));
     if ($('#disconnect')) $('#disconnect').addEventListener('click', async () => {
+      if (!confirm('فصل Gmail؟ سيتوقف جلب وظائف لينكدإن.')) return;
       await api('/search/settings', { method: 'PUT', body: { ...body(), gmail_pass: '', disconnect: true } });
-      toast('تم فصل Gmail'); viewSearch();
+      toast('تم فصل Gmail'); await viewSearch(); autoDir();
     });
   }
 
   function resultHtml(r) {
-    const when = new Date(r.at).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
-    return `<h2>آخر جلب</h2>
-      <p class="muted">${esc(when)}</p>
-      <p>إيميلات تنبيهات: ${r.emails} · وظائف جديدة: <b>${r.added}</b> · موجودة مسبقاً: ${r.refreshed}${r.filtered ? ` · استُبعدت بالتصفية: ${r.filtered}` : ''}${r.closed ? ` · أُخفيت لقدمها: ${r.closed}` : ''}</p>
-      ${!r.errors.length && !r.emails ? '<p class="muted">لم أجد إيميلات تنبيهات من لينكدإن بعد — تأكد أن التنبيه مفعّل ويُرسل إلى نفس البريد.</p>' : ''}
-      ${r.errors.length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>` : ''}
+    const hint = r.errors.length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>`
+      : !r.emails ? '<p class="muted">لا توجد إيميلات تنبيهات من لينكدإن في البريد حتى الآن. أول تنبيه يصل عادة خلال يوم من تفعيله.</p>' : '';
+    return `<div class="row spread"><h2 class="flat">آخر جلب</h2><span class="muted">${esc(fmtDateTime(r.at))}</span></div>
+      <div class="minis">
+        <div class="mini"><b>${r.added}</b><span>وظائف جديدة</span></div>
+        <div class="mini"><b>${r.emails}</b><span>إيميلات تنبيهات</span></div>
+        <div class="mini"><b>${r.refreshed}</b><span>مضافة سابقاً</span></div>
+      </div>
+      ${r.filtered ? `<p class="muted">استُبعدت ${r.filtered} وظيفة بسبب التصفية.</p>` : ''}
+      ${hint}
       ${r.added ? '<a class="btn small" href="#/jobs">عرض الوظائف المقترحة</a>' : ''}`;
   }
 
   // ---------- Router ----------
   let renderId = 0;
+  let lastHash = null;
   async function route() {
     const id = ++renderId;
     const h = location.hash || '#/jobs';
     const isAuth = ['#/login', '#/register'].includes(h);
     if (!me && !isAuth) {
-      try { const r = await api('/me'); me = r.user; window.__ai = r.ai; }
+      try { const r = await api('/me'); me = r.user; }
       catch { me = null; location.replace('#/login'); return; }
     }
     if (id !== renderId) return;
     if (me && isAuth) { location.replace('#/jobs'); return; }
     setNav();
+    if (h !== lastHash) { window.scrollTo(0, 0); lastHash = h; }
     try {
-      if (h === '#/login') return viewAuth('login');
-      if (h === '#/register') return viewAuth('register');
-      if (h === '#/profile') return await viewProfile();
-      if (h === '#/jobs/new') return viewNewJob();
-      if (h === '#/search') return await viewSearch();
-      const m = h.match(/^#\/jobs\/(\d+)$/);
-      if (m) return await viewJob(m[1]);
-      return await viewJobs();
+      if (h === '#/login') viewAuth('login');
+      else if (h === '#/register') viewAuth('register');
+      else if (h === '#/profile') await viewProfile();
+      else if (h === '#/jobs/new') viewNewJob();
+      else if (h === '#/search') await viewSearch();
+      else if (/^#\/jobs\/\d+$/.test(h)) await viewJob(h.split('/')[2]);
+      else await viewJobs();
+      if (id === renderId) autoDir();
     } catch (err) {
       if (id !== renderId) return;
       if (err.status === 401) { me = null; location.replace('#/login'); return; }
@@ -410,7 +476,6 @@
     }
   }
 
-  $('#logout').addEventListener('click', async () => { await api('/logout', { method: 'POST', body: {} }).catch(() => {}); me = null; location.hash = '#/login'; });
   window.addEventListener('hashchange', route);
   route();
 })();

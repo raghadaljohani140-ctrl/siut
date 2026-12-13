@@ -9,8 +9,9 @@ const { templateContent } = require('../lib/generate');
 
 test('matching finds shared and missing keywords (EN + AR)', () => {
   const m = matchJob('We need SQL, Excel and Power BI skills for reporting dashboards.', 'Analyst with Excel, SQL and reporting experience');
-  assert.ok(m.matched.includes('sql'));
-  assert.ok(m.missing.some((k) => /power bi|dashboard/.test(k)));
+  assert.ok(m.matched.includes('SQL'));
+  assert.ok(m.matched.includes('Excel'));
+  assert.ok(m.missing.includes('Power BI'));
   assert.ok(m.score > 0 && m.score < 100);
   const ar = matchJob('مطلوب محاسب يجيد برنامج اكسل والتقارير المالية', 'محاسب لديه خبرة في اكسل وإعداد التقارير');
   assert.ok(ar.score > 0);
@@ -79,4 +80,21 @@ test('CV extraction: docx, txt, Arabic PDF cleanup', async () => {
   assert.match(await extractCv(Buffer.from('Plain text CV with enough characters to pass.'), 'cv.txt'), /Plain text CV/);
   await assert.rejects(extractCv(Buffer.from('x'), 'a.exe'));
   assert.equal(cleanText('‫في مجاالت األمن‬'), 'في مجالات الأمن');
+});
+
+test('login rate limit is per client behind the local proxy, and successful logins do not count', async () => {
+  const db = openDb(':memory:');
+  const server = http.createServer(createApp(db)).listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const login = (ip, password) => fetch(base + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `9.9.9.9, ${ip}` },
+    body: JSON.stringify({ email: 'x@y.co', password }),
+  }).then((r) => r.status);
+  try {
+    await fetch(base + '/api/register', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '5.5.5.5' }, body: JSON.stringify({ email: 'x@y.co', name: 'X', password: 'password123' }) });
+    for (let i = 0; i < 15; i++) assert.equal(await login('1.1.1.1', 'password123'), 200); // successes never lock you out
+    for (let i = 0; i < 10; i++) assert.equal(await login('2.2.2.2', 'wrong-pass'), 401);
+    assert.equal(await login('2.2.2.2', 'wrong-pass'), 429);
+    assert.equal(await login('3.3.3.3', 'password123'), 200); // another client is not affected
+  } finally { server.close(); db.close(); }
 });
