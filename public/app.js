@@ -15,8 +15,7 @@
       credentials: 'same-origin',
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && !path.startsWith('/login')) { me = null; location.hash = '#/login'; }
-    if (!res.ok) throw new Error(data.error || 'حدث خطأ');
+    if (!res.ok) { const e = new Error(data.error || 'حدث خطأ'); e.status = res.status; throw e; }
     return data;
   }
 
@@ -272,12 +271,17 @@
   }
 
   // ---------- Router ----------
+  let renderId = 0;
   async function route() {
+    const id = ++renderId;
     const h = location.hash || '#/jobs';
-    if (!me && !['#/login', '#/register'].includes(h)) {
+    const isAuth = ['#/login', '#/register'].includes(h);
+    if (!me && !isAuth) {
       try { const r = await api('/me'); me = r.user; window.__ai = r.ai; }
-      catch { if (location.hash !== '#/login') { location.hash = '#/login'; return; } }
+      catch { me = null; location.replace('#/login'); return; }
     }
+    if (id !== renderId) return;
+    if (me && isAuth) { location.replace('#/jobs'); return; }
     setNav();
     try {
       if (h === '#/login') return viewAuth('login');
@@ -288,6 +292,8 @@
       if (m) return await viewJob(m[1]);
       return await viewJobs();
     } catch (err) {
+      if (id !== renderId) return;
+      if (err.status === 401) { me = null; location.replace('#/login'); return; }
       app.innerHTML = `<div class="card empty"><h2>تعذّر التحميل</h2><p class="muted">${esc(err.message)}</p><a class="btn" href="#/jobs">رجوع</a></div>`;
     }
   }
