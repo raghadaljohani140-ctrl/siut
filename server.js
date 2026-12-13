@@ -6,6 +6,7 @@ const { openDb } = require('./lib/db');
 const auth = require('./lib/auth');
 const { matchJob } = require('./lib/match');
 const { generate } = require('./lib/generate');
+const { extractCv } = require('./lib/extract');
 
 loadEnv(path.join(__dirname, '.env'));
 
@@ -46,10 +47,10 @@ function send(res, status, body, headers = {}) {
 const json = (res, status, data, headers = {}) =>
   send(res, status, JSON.stringify(data), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(new HttpError(413, 'الطلب كبير جداً')); req.destroy(); } else chunks.push(c); });
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new HttpError(413, 'الطلب كبير جداً')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HttpError(400, 'بيانات غير صالحة')); }
@@ -155,6 +156,14 @@ function createApp(db) {
         db.prepare(`UPDATE profiles SET ${fields.map((f) => `${f} = ?`).join(', ')}, updated_at = datetime('now') WHERE user_id = ?`).run(...vals, user.id);
         return json(res, 200, getProfile(user.id));
       }
+    }
+
+    if (p === '/api/cv/extract' && method === 'POST') {
+      const b = await readBody(req, 8 * 1024 * 1024);
+      const buf = Buffer.from(String(b.data || ''), 'base64');
+      if (buf.length > 5 * 1024 * 1024) throw new HttpError(413, 'حجم الملف أكبر من 5 ميجابايت');
+      const text = await extractCv(buf, str(b.filename, 200));
+      return json(res, 200, { text });
     }
 
     if (p === '/api/jobs') {

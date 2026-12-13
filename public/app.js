@@ -133,16 +133,44 @@
         </div>
         <div class="card">
           <h2>نص السيرة الذاتية</h2>
-          <p class="muted">انسخ محتوى سيرتك كاملاً والصقه هنا. يُستخدم لحساب التطابق وكتابة المحتوى المخصص.</p>
-          <textarea id="cv_text" class="tall">${esc(p.cv_text)}</textarea>
+          <p class="muted">ارفع ملف سيرتك (PDF أو Word) ويُقرأ تلقائياً، أو الصق النص يدوياً. يُستخدم لحساب التطابق وكتابة المحتوى المخصص.</p>
+          <label class="btn accent upload" for="cvfile">📄 رفع ملف السيرة الذاتية</label>
+          <input id="cvfile" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="hidden">
+          <p class="muted" id="cvstatus"></p>
+          <textarea id="cv_text" class="tall" dir="auto">${esc(p.cv_text)}</textarea>
         </div>
         <button class="btn" type="submit">حفظ</button>
         <div class="err" id="err"></div>
       </form>`;
+    $('#cvfile').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const status = $('#cvstatus');
+      if (file.size > 5 * 1024 * 1024) { status.textContent = 'حجم الملف أكبر من 5 ميجابايت'; return; }
+      status.textContent = 'جارٍ قراءة الملف...';
+      try {
+        const data = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(',')[1] || '');
+          r.onerror = () => reject(new Error('تعذّرت قراءة الملف'));
+          r.readAsDataURL(file);
+        });
+        const { text } = await api('/cv/extract', { method: 'POST', body: { filename: file.name, data } });
+        // Keep an Arabic and an English CV side by side; a new file in the same language replaces the old one.
+        const ar = (t) => (t.match(/[؀-ۿ]/g) || []).length > t.length * 0.15;
+        const old = $('#cv_text').value.trim();
+        const parts = old ? old.split('\n\n=====\n\n') : [];
+        const kept = parts.filter((part) => ar(part) !== ar(text));
+        $('#cv_text').value = [...kept.slice(0, 1), text].join('\n\n=====\n\n');
+        $('#f').requestSubmit();
+        status.textContent = '✓ تمت قراءة «' + file.name + '» وحفظها. راجع النص بالأسفل وعدّل أي سطر إذا احتجت.';
+      } catch (err) { status.textContent = err.message; }
+      e.target.value = '';
+    });
     $('#f').addEventListener('submit', async (e) => {
       e.preventDefault();
       const body = {};
-      app.querySelectorAll('input, textarea').forEach((el) => { body[el.id] = el.value; });
+      app.querySelectorAll('input:not([type=file]), textarea').forEach((el) => { body[el.id] = el.value; });
       busy(e.submitter, true);
       try { await api('/profile', { method: 'PUT', body }); toast('تم الحفظ ✓'); $('#err').textContent = ''; }
       catch (err) { $('#err').textContent = err.message; }

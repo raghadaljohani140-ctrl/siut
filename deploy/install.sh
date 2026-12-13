@@ -59,9 +59,9 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 if ss -ltnpH "( sport = :80 or sport = :443 )" | grep -q '"caddy"'; then
   # Caddy owns ports 80/443 here: it will serve SIUT, so Nginx and Certbot are not needed.
-  apt-get install -y curl ca-certificates gnupg git sqlite3 dnsutils
+  apt-get install -y curl ca-certificates gnupg git sqlite3 dnsutils poppler-utils
 else
-  apt-get install -y curl ca-certificates gnupg git nginx sqlite3 certbot python3-certbot-nginx dnsutils
+  apt-get install -y curl ca-certificates gnupg git nginx sqlite3 certbot python3-certbot-nginx dnsutils poppler-utils
 fi
 
 need_node=1
@@ -190,6 +190,7 @@ set -euo pipefail
 cd $APP_DIR
 branch=\$(cat $ETC_DIR/branch 2>/dev/null || echo main)
 prev=\$(git rev-parse HEAD)
+command -v pdftotext >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y poppler-utils >/dev/null 2>&1 || true
 /usr/local/bin/siut-backup || true
 git fetch --quiet origin "\$branch"
 git reset --hard --quiet "origin/\$branch"

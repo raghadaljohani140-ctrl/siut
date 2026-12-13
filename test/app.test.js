@@ -63,3 +63,20 @@ test('API flow: register, profile, job, generate, apply', async () => {
     server.close(); db.close();
   }
 });
+
+test('CV extraction: docx, txt, Arabic PDF cleanup', async () => {
+  const { extractCv, cleanText } = require('../lib/extract');
+  // Build a minimal stored (uncompressed) .docx zip
+  const name = Buffer.from('word/document.xml');
+  const xml = Buffer.from('<w:document><w:body><w:p><w:r><w:t>Raghad Aljohani</w:t></w:r></w:p><w:p><w:r><w:t>IT Support &amp; Active Directory specialist</w:t></w:r></w:p></w:body></w:document>');
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(xml.length, 18); local.writeUInt32LE(xml.length, 22); local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50, 0); central.writeUInt32LE(xml.length, 20); central.writeUInt32LE(xml.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(0, 42);
+  const cdOffset = local.length + name.length + xml.length;
+  const eocd = Buffer.alloc(22); eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10); eocd.writeUInt32LE(central.length + name.length, 12); eocd.writeUInt32LE(cdOffset, 16);
+  const docx = Buffer.concat([local, name, xml, central, name, eocd]);
+  const text = await extractCv(docx, 'cv.docx');
+  assert.match(text, /Raghad Aljohani\nIT Support & Active Directory specialist/);
+  assert.match(await extractCv(Buffer.from('Plain text CV with enough characters to pass.'), 'cv.txt'), /Plain text CV/);
+  await assert.rejects(extractCv(Buffer.from('x'), 'a.exe'));
+  assert.equal(cleanText('‫في مجاالت األمن‬'), 'في مجالات الأمن');
+});
