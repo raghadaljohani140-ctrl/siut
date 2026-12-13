@@ -19,7 +19,7 @@ const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP !== 'false';
 const AI = { apiKey: process.env.ANTHROPIC_API_KEY || '', model: process.env.AI_MODEL || 'claude-sonnet-5-5' };
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATUSES = ['found', 'saved', 'ready', 'applied', 'interview', 'offer', 'rejected'];
-const SEARCH = { joobleKey: process.env.JOOBLE_API_KEY || '', joobleHost: process.env.JOOBLE_HOST || 'jooble.org' };
+const SEARCH = {};
 const MAX_BODY = 1024 * 1024;
 const BUILD = Date.now().toString(36);
 
@@ -188,10 +188,10 @@ function createApp(db) {
     }
 
     if (p === '/api/search/settings') {
-      if (method === 'GET') return json(res, 200, { ...jobsearch.getSettings(db, user.id), jooble: Boolean(SEARCH.joobleKey) });
+      if (method === 'GET') return json(res, 200, jobsearch.getSettings(db, user.id));
       if (method === 'PUT') {
         const b = await readBody(req);
-        try { return json(res, 200, { ...jobsearch.saveSettings(db, user.id, b), jooble: Boolean(SEARCH.joobleKey) }); }
+        try { return json(res, 200, jobsearch.saveSettings(db, user.id, b)); }
         catch (e) { throw new HttpError(e.status || 500, e.message); }
       }
     }

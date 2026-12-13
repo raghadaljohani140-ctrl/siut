@@ -230,6 +230,7 @@
 
       <div class="card">
         <h2>التطابق مع سيرتك</h2>
+        ${j.source && !j.description ? '<p class="notice">التنبيه لا يحتوي وصف الوظيفة، فالنسبة محسوبة من المسمى فقط. للدقة: افتح الوظيفة في لينكدإن وانسخ وصفها في «وصف الوظيفة والأسئلة» بالأسفل.</p>' : ''}
         ${j.matched.length ? `<p class="muted">موجود في سيرتك:</p><div class="chips">${j.matched.map((k) => `<span class="chip">${esc(k)}</span>`).join('')}</div>` : ''}
         ${j.missing.length ? `<p class="muted mt">كلمات مهمة غير موجودة في سيرتك (أضف ما ينطبق عليك فعلاً):</p><div class="chips">${j.missing.map((k) => `<span class="chip miss">${esc(k)}</span>`).join('')}</div>` : ''}
         ${!j.matched.length && !j.missing.length ? '<p class="muted">أضف وصف الوظيفة ونص سيرتك لحساب التطابق.</p>' : ''}
@@ -260,7 +261,7 @@
           <li>بعد الإرسال اضغط «تم التقديم» ليُحفظ في متابعتك</li>
         </ol>
         <div class="row mt">
-          ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${j.source ? 'فتح رابط التقديم الأصلي ↗' : 'فتح صفحة الوظيفة ↗'}</a>` : '<span class="muted">لا يوجد رابط للوظيفة</span>'}
+          ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${j.source === 'linkedin' ? 'فتح الوظيفة في لينكدإن ↗' : 'فتح صفحة الوظيفة ↗'}</a>` : '<span class="muted">لا يوجد رابط للوظيفة</span>'}
           <button class="btn accent" id="applied" ${j.status === 'applied' ? 'disabled' : ''}>تم التقديم ✓</button>
         </div>
       </div>
@@ -300,76 +301,83 @@
   }
 
   function sourceLabel(src) {
-    const [type, id] = String(src).split(':');
-    const names = { jooble: 'Jooble', remotive: 'Remotive', greenhouse: 'Greenhouse', lever: 'Lever', workable: 'Workable', smartrecruiters: 'SmartRecruiters', ashby: 'Ashby' };
-    return id ? `${id} (${names[type] || type})` : (names[type] || type);
+    return src === 'linkedin' ? 'LinkedIn' : String(src);
   }
 
   async function viewSearch() {
     const s = await api('/search/settings');
     const r = s.last_result;
     app.innerHTML = `
-      <h1>البحث التلقائي عن الوظائف</h1>
-      <p class="muted">يبحث سيوت مرة يومياً في المصادر المسموح بها ويضيف الوظائف الجديدة إلى «طلباتي» بحالة «مقترحة»، مع رابط التقديم الأصلي. لا يبحث في لينكدإن لأن شروطها تمنع السحب الآلي.</p>
+      <h1>وظائف لينكدإن التلقائية</h1>
+      <p class="muted">سيوت يقرأ إيميلات «تنبيهات الوظائف» التي يرسلها لينكدإن إلى بريدك، ويضيف كل وظيفة إلى «طلباتي» بحالة «مقترحة» مع رابطها في لينكدإن. سيوت لا يدخل موقع لينكدإن ولا يقدّم نيابة عنك.</p>
+      <div class="card">
+        <h2>الخطوات (مرة واحدة)</h2>
+        <ol class="steps">
+          <li>في لينكدإن: ابحث عن الوظيفة (مثل IT Support في المدينة المنورة) وفعّل <b>«تنبيه الوظائف»</b> مع إرسال التنبيهات إلى <b>البريد الإلكتروني</b> يومياً.</li>
+          <li>في حساب Google: فعّل التحقق بخطوتين، ثم أنشئ <b>كلمة مرور تطبيق</b> باسم SIUT من <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">صفحة كلمات مرور التطبيقات</a>.</li>
+          <li>اكتب عنوان Gmail وكلمة مرور التطبيق بالأسفل، ثم اضغط «احفظ وابحث الآن».</li>
+        </ol>
+      </div>
       <form id="f">
         <div class="card">
-          <label class="check"><input type="checkbox" id="enabled" ${s.enabled ? 'checked' : ''}> تشغيل البحث اليومي</label>
-          <label for="keywords">الكلمات المفتاحية (كلمة أو عبارة في كل سطر أو بفواصل) *</label>
-          <textarea id="keywords" dir="auto" placeholder="IT Support&#10;Help Desk&#10;دعم فني">${esc(s.keywords)}</textarea>
-          <p class="muted">تُقبل الوظيفة إذا احتوى مسماها الوظيفي على إحدى هذه الكلمات.</p>
-          <label for="locations">المدن أو الدول</label>
-          <input id="locations" dir="auto" value="${esc(s.locations)}" placeholder="Saudi Arabia, Madinah, Riyadh">
-          <label class="check"><input type="checkbox" id="remote" ${s.remote ? 'checked' : ''}> تضمين الوظائف عن بُعد</label>
-          <label for="max_age_days">تجاهل الوظائف المنشورة قبل أكثر من (يوم)</label>
-          <input id="max_age_days" type="number" min="1" max="90" value="${esc(s.max_age_days)}">
+          <h2>ربط Gmail ${s.gmail_connected ? '<span class="badge">✓ مربوط</span>' : ''}</h2>
+          <label for="gmail_user">عنوان Gmail الذي تصله تنبيهات لينكدإن</label>
+          <input id="gmail_user" type="email" dir="ltr" autocomplete="off" value="${esc(s.gmail_user)}" placeholder="name@gmail.com">
+          <label for="gmail_pass">كلمة مرور التطبيق (16 حرفاً)</label>
+          <input id="gmail_pass" type="password" dir="ltr" autocomplete="new-password" placeholder="${s.gmail_connected ? 'محفوظة — اتركها فارغة للإبقاء عليها' : 'abcd efgh ijkl mnop'}">
+          <p class="muted">تُحفظ مشفّرة على الخادم، ويُستخدم الاتصال للقراءة فقط. تقدر تلغيها في أي وقت من حساب Google.</p>
+          ${s.gmail_connected ? '<button class="btn danger small" type="button" id="disconnect">فصل Gmail</button>' : ''}
         </div>
         <div class="card">
-          <h2>المصادر</h2>
-          ${s.jooble ? '<p>✓ Jooble مفعّل — يجمع وظائف من مواقع توظيف كثيرة في السعودية والعالم.</p>' : '<p class="notice">مصدر Jooble غير مفعّل بعد: يحتاج مفتاح API مجاني يُضاف في إعدادات الخادم (JOOBLE_API_KEY).</p>'}
-          <p>${s.remote ? '✓' : '—'} Remotive للوظائف عن بُعد (يعمل عند تفعيل «تضمين الوظائف عن بُعد»).</p>
-          <label for="boards">صفحات توظيف الشركات (شركة في كل سطر)</label>
-          <textarea id="boards" dir="ltr" placeholder="greenhouse:company&#10;lever:company&#10;workable:company&#10;smartrecruiters:CompanyId&#10;ashby:company">${esc(s.boards)}</textarea>
-          <p class="muted">للشركات التي تنشر وظائفها عبر Greenhouse أو Lever أو Workable أو SmartRecruiters أو Ashby. الاسم هو الجزء الذي يظهر في رابط صفحة الوظائف، مثل jobs.lever.co/<b>company</b>. الوظيفة التي تختفي من صفحة الشركة تُعتبر مغلقة وتُخفى.</p>
+          <h2>التصفية</h2>
+          <label class="check"><input type="checkbox" id="enabled" ${s.enabled ? 'checked' : ''}> جلب الوظائف تلقائياً كل يوم</label>
+          <label for="keywords">الكلمات المفتاحية (اختياري — كلمة في كل سطر أو بفواصل)</label>
+          <textarea id="keywords" dir="auto" placeholder="IT Support&#10;Help Desk&#10;دعم فني">${esc(s.keywords)}</textarea>
+          <p class="muted">إذا كتبت كلمات، تُضاف فقط الوظائف التي يحتوي مسماها على إحداها. فارغة = كل وظائف التنبيهات.</p>
+          <label for="locations">المدن (اختياري)</label>
+          <input id="locations" dir="auto" value="${esc(s.locations)}" placeholder="Madinah, Riyadh, Saudi Arabia">
+          <label for="max_age_days">إخفاء الوظائف المقترحة بعد (يوم)</label>
+          <input id="max_age_days" type="number" min="1" max="90" value="${esc(s.max_age_days)}">
+          <p class="muted">تنبيهات لينكدإن لا تذكر متى تُغلق الوظيفة، لذلك تُعتبر الوظيفة المقترحة مغلقة بعد هذه المدة وتختفي من القائمة.</p>
         </div>
         <div class="row">
-          <button class="btn" type="submit">حفظ</button>
-          <button class="btn accent" type="button" id="run">ابحث الآن</button>
+          <button class="btn accent" type="submit">احفظ وابحث الآن</button>
         </div>
         <div class="err" id="err"></div>
       </form>
-      <div class="card mt" id="result">${r ? resultHtml(r) : '<p class="muted">لم يُشغَّل البحث بعد.</p>'}</div>`;
+      <div class="card mt" id="result">${r ? resultHtml(r) : '<p class="muted">لم يُشغَّل الجلب بعد.</p>'}</div>`;
 
     const body = () => ({
-      enabled: $('#enabled').checked, remote: $('#remote').checked, keywords: $('#keywords').value,
-      locations: $('#locations').value, boards: $('#boards').value, max_age_days: $('#max_age_days').value,
+      enabled: $('#enabled').checked, keywords: $('#keywords').value, locations: $('#locations').value,
+      max_age_days: $('#max_age_days').value, gmail_user: $('#gmail_user').value, gmail_pass: $('#gmail_pass').value,
     });
     $('#f').addEventListener('submit', async (e) => {
-      e.preventDefault(); busy(e.submitter, true);
-      try { await api('/search/settings', { method: 'PUT', body: body() }); toast('تم الحفظ ✓'); $('#err').textContent = ''; }
-      catch (err) { $('#err').textContent = err.message; }
+      e.preventDefault(); busy(e.submitter, true); $('#err').textContent = '';
+      try {
+        const saved = await api('/search/settings', { method: 'PUT', body: body() });
+        $('#gmail_pass').value = '';
+        if (!saved.gmail_connected) { toast('تم الحفظ ✓'); busy(e.submitter, false); return viewSearch(); }
+        $('#result').innerHTML = '<p class="muted">جارٍ قراءة تنبيهات لينكدإن من بريدك...</p>';
+        const res = await api('/search/run', { method: 'POST', body: {} });
+        toast(res.added ? `أُضيفت ${res.added} وظيفة ✓` : (res.errors.length ? 'راجع الرسالة بالأسفل' : 'لا توجد وظائف جديدة'));
+        busy(e.submitter, false);
+        return viewSearch();
+      } catch (err) { $('#err').textContent = err.message; }
       busy(e.submitter, false);
     });
-    $('#run').addEventListener('click', async (e) => {
-      busy(e.target, true); $('#err').textContent = '';
-      try {
-        await api('/search/settings', { method: 'PUT', body: body() });
-        $('#result').innerHTML = '<p class="muted">جارٍ البحث في المصادر... قد يستغرق دقيقة.</p>';
-        const res = await api('/search/run', { method: 'POST', body: {} });
-        $('#result').innerHTML = resultHtml(res);
-        toast(res.added ? `أُضيفت ${res.added} وظيفة ✓` : 'لا توجد وظائف جديدة');
-      } catch (err) { $('#err').textContent = err.message; }
-      busy(e.target, false);
+    if ($('#disconnect')) $('#disconnect').addEventListener('click', async () => {
+      await api('/search/settings', { method: 'PUT', body: { ...body(), gmail_pass: '', disconnect: true } });
+      toast('تم فصل Gmail'); viewSearch();
     });
   }
 
   function resultHtml(r) {
     const when = new Date(r.at).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
-    const src = Object.entries(r.sources || {}).map(([k, n]) => `${esc(sourceLabel(k))}: ${n}`).join(' · ');
-    return `<h2>آخر بحث</h2>
+    return `<h2>آخر جلب</h2>
       <p class="muted">${esc(when)}</p>
-      <p>وظائف جديدة: <b>${r.added}</b> · موجودة مسبقاً: ${r.refreshed} · أُغلقت: ${r.closed}${r.skipped_old ? ` · قديمة تم تجاهلها: ${r.skipped_old}` : ''}</p>
-      ${src ? `<p class="muted">${src}</p>` : ''}
-      ${(r.errors || []).length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>` : ''}
+      <p>إيميلات تنبيهات: ${r.emails} · وظائف جديدة: <b>${r.added}</b> · موجودة مسبقاً: ${r.refreshed}${r.filtered ? ` · استُبعدت بالتصفية: ${r.filtered}` : ''}${r.closed ? ` · أُخفيت لقدمها: ${r.closed}` : ''}</p>
+      ${!r.errors.length && !r.emails ? '<p class="muted">لم أجد إيميلات تنبيهات من لينكدإن بعد — تأكد أن التنبيه مفعّل ويُرسل إلى نفس البريد.</p>' : ''}
+      ${r.errors.length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>` : ''}
       ${r.added ? '<a class="btn small" href="#/jobs">عرض الوظائف المقترحة</a>' : ''}`;
   }
 
