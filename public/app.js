@@ -2,7 +2,7 @@
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const app = $('#app');
-  const STATUS = { saved: 'محفوظة', ready: 'جاهزة للتقديم', applied: 'تم التقديم', interview: 'مقابلة', offer: 'عرض وظيفي', rejected: 'مرفوضة' };
+  const STATUS = { found: 'مقترحة', saved: 'محفوظة', ready: 'جاهزة للتقديم', applied: 'تم التقديم', interview: 'مقابلة', offer: 'عرض وظيفي', rejected: 'مرفوضة' };
   let me = null;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -89,7 +89,7 @@
         <a class="card job" href="#/jobs/${j.id}">
           <div>
             <h3>${esc(j.title)}<span class="badge">${STATUS[j.status]}</span></h3>
-            <div class="muted">${esc(j.company || '—')}${j.follow_up_on ? ` · متابعة: ${esc(j.follow_up_on)}` : ''}${j.applied_at ? ` · قُدّم في ${esc(j.applied_at)}` : ''}</div>
+            <div class="muted">${esc(j.company || '—')}${j.city ? ` · ${esc(j.city)}` : ''}${j.posted_at ? ` · نُشرت ${esc(j.posted_at)}` : ''}${j.source ? ` · ${esc(sourceLabel(j.source))}` : ''}${j.closed ? ' · <b>مغلقة</b>' : ''}${j.follow_up_on ? ` · متابعة: ${esc(j.follow_up_on)}` : ''}${j.applied_at ? ` · قُدّم في ${esc(j.applied_at)}` : ''}</div>
           </div>
           <div class="score ${scoreClass(j.score)}" title="نسبة التطابق">${j.score}%</div>
         </a>`).join('') : `
@@ -211,7 +211,8 @@
     const prepared = Boolean(j.cover_letter);
     app.innerHTML = `
       <div class="row spread">
-        <div><h1>${esc(j.title)}</h1><div class="muted">${esc(j.company || '')}</div></div>
+        <div><h1>${esc(j.title)}</h1><div class="muted">${esc(j.company || '')}${j.city ? ` · ${esc(j.city)}` : ''}${j.posted_at ? ` · نُشرت ${esc(j.posted_at)}` : ''}${j.source ? ` · المصدر: ${esc(sourceLabel(j.source))}` : ''}</div>
+        ${j.closed ? '<p class="notice">هذه الوظيفة لم تعد منشورة في مصدرها — غالباً أُغلق التقديم.</p>' : ''}</div>
         <div class="score ${scoreClass(j.score)}" title="نسبة التطابق">${j.score}%</div>
       </div>
 
@@ -259,7 +260,7 @@
           <li>بعد الإرسال اضغط «تم التقديم» ليُحفظ في متابعتك</li>
         </ol>
         <div class="row mt">
-          ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">فتح صفحة الوظيفة ↗</a>` : '<span class="muted">لا يوجد رابط للوظيفة</span>'}
+          ${j.url ? `<a class="btn" href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${j.source ? 'فتح رابط التقديم الأصلي ↗' : 'فتح صفحة الوظيفة ↗'}</a>` : '<span class="muted">لا يوجد رابط للوظيفة</span>'}
           <button class="btn accent" id="applied" ${j.status === 'applied' ? 'disabled' : ''}>تم التقديم ✓</button>
         </div>
       </div>
@@ -298,6 +299,80 @@
     });
   }
 
+  function sourceLabel(src) {
+    const [type, id] = String(src).split(':');
+    const names = { jooble: 'Jooble', remotive: 'Remotive', greenhouse: 'Greenhouse', lever: 'Lever', workable: 'Workable', smartrecruiters: 'SmartRecruiters', ashby: 'Ashby' };
+    return id ? `${id} (${names[type] || type})` : (names[type] || type);
+  }
+
+  async function viewSearch() {
+    const s = await api('/search/settings');
+    const r = s.last_result;
+    app.innerHTML = `
+      <h1>البحث التلقائي عن الوظائف</h1>
+      <p class="muted">يبحث سيوت مرة يومياً في المصادر المسموح بها ويضيف الوظائف الجديدة إلى «طلباتي» بحالة «مقترحة»، مع رابط التقديم الأصلي. لا يبحث في لينكدإن لأن شروطها تمنع السحب الآلي.</p>
+      <form id="f">
+        <div class="card">
+          <label class="check"><input type="checkbox" id="enabled" ${s.enabled ? 'checked' : ''}> تشغيل البحث اليومي</label>
+          <label for="keywords">الكلمات المفتاحية (كلمة أو عبارة في كل سطر أو بفواصل) *</label>
+          <textarea id="keywords" dir="auto" placeholder="IT Support&#10;Help Desk&#10;دعم فني">${esc(s.keywords)}</textarea>
+          <p class="muted">تُقبل الوظيفة إذا احتوى مسماها الوظيفي على إحدى هذه الكلمات.</p>
+          <label for="locations">المدن أو الدول</label>
+          <input id="locations" dir="auto" value="${esc(s.locations)}" placeholder="Saudi Arabia, Madinah, Riyadh">
+          <label class="check"><input type="checkbox" id="remote" ${s.remote ? 'checked' : ''}> تضمين الوظائف عن بُعد</label>
+          <label for="max_age_days">تجاهل الوظائف المنشورة قبل أكثر من (يوم)</label>
+          <input id="max_age_days" type="number" min="1" max="90" value="${esc(s.max_age_days)}">
+        </div>
+        <div class="card">
+          <h2>المصادر</h2>
+          ${s.jooble ? '<p>✓ Jooble مفعّل — يجمع وظائف من مواقع توظيف كثيرة في السعودية والعالم.</p>' : '<p class="notice">مصدر Jooble غير مفعّل بعد: يحتاج مفتاح API مجاني يُضاف في إعدادات الخادم (JOOBLE_API_KEY).</p>'}
+          <p>${s.remote ? '✓' : '—'} Remotive للوظائف عن بُعد (يعمل عند تفعيل «تضمين الوظائف عن بُعد»).</p>
+          <label for="boards">صفحات توظيف الشركات (شركة في كل سطر)</label>
+          <textarea id="boards" dir="ltr" placeholder="greenhouse:company&#10;lever:company&#10;workable:company&#10;smartrecruiters:CompanyId&#10;ashby:company">${esc(s.boards)}</textarea>
+          <p class="muted">للشركات التي تنشر وظائفها عبر Greenhouse أو Lever أو Workable أو SmartRecruiters أو Ashby. الاسم هو الجزء الذي يظهر في رابط صفحة الوظائف، مثل jobs.lever.co/<b>company</b>. الوظيفة التي تختفي من صفحة الشركة تُعتبر مغلقة وتُخفى.</p>
+        </div>
+        <div class="row">
+          <button class="btn" type="submit">حفظ</button>
+          <button class="btn accent" type="button" id="run">ابحث الآن</button>
+        </div>
+        <div class="err" id="err"></div>
+      </form>
+      <div class="card mt" id="result">${r ? resultHtml(r) : '<p class="muted">لم يُشغَّل البحث بعد.</p>'}</div>`;
+
+    const body = () => ({
+      enabled: $('#enabled').checked, remote: $('#remote').checked, keywords: $('#keywords').value,
+      locations: $('#locations').value, boards: $('#boards').value, max_age_days: $('#max_age_days').value,
+    });
+    $('#f').addEventListener('submit', async (e) => {
+      e.preventDefault(); busy(e.submitter, true);
+      try { await api('/search/settings', { method: 'PUT', body: body() }); toast('تم الحفظ ✓'); $('#err').textContent = ''; }
+      catch (err) { $('#err').textContent = err.message; }
+      busy(e.submitter, false);
+    });
+    $('#run').addEventListener('click', async (e) => {
+      busy(e.target, true); $('#err').textContent = '';
+      try {
+        await api('/search/settings', { method: 'PUT', body: body() });
+        $('#result').innerHTML = '<p class="muted">جارٍ البحث في المصادر... قد يستغرق دقيقة.</p>';
+        const res = await api('/search/run', { method: 'POST', body: {} });
+        $('#result').innerHTML = resultHtml(res);
+        toast(res.added ? `أُضيفت ${res.added} وظيفة ✓` : 'لا توجد وظائف جديدة');
+      } catch (err) { $('#err').textContent = err.message; }
+      busy(e.target, false);
+    });
+  }
+
+  function resultHtml(r) {
+    const when = new Date(r.at).toLocaleString('ar-SA', { dateStyle: 'medium', timeStyle: 'short' });
+    const src = Object.entries(r.sources || {}).map(([k, n]) => `${esc(sourceLabel(k))}: ${n}`).join(' · ');
+    return `<h2>آخر بحث</h2>
+      <p class="muted">${esc(when)}</p>
+      <p>وظائف جديدة: <b>${r.added}</b> · موجودة مسبقاً: ${r.refreshed} · أُغلقت: ${r.closed}${r.skipped_old ? ` · قديمة تم تجاهلها: ${r.skipped_old}` : ''}</p>
+      ${src ? `<p class="muted">${src}</p>` : ''}
+      ${(r.errors || []).length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>` : ''}
+      ${r.added ? '<a class="btn small" href="#/jobs">عرض الوظائف المقترحة</a>' : ''}`;
+  }
+
   // ---------- Router ----------
   let renderId = 0;
   async function route() {
@@ -316,6 +391,7 @@
       if (h === '#/register') return viewAuth('register');
       if (h === '#/profile') return await viewProfile();
       if (h === '#/jobs/new') return viewNewJob();
+      if (h === '#/search') return await viewSearch();
       const m = h.match(/^#\/jobs\/(\d+)$/);
       if (m) return await viewJob(m[1]);
       return await viewJobs();

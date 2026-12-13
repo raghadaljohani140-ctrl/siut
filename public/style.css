@@ -68,3 +68,5 @@ textarea.tall { min-height: 260px; }
 .err { color: var(--bad); font-size: 14px; min-height: 20px; margin-top: 8px; }
 .notice { background: #fff8e6; border: 1px solid #f1dfa9; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
 .upload { margin: 4px 0 8px; }
+.check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.check input { width: auto; }

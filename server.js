@@ -7,6 +7,7 @@ const auth = require('./lib/auth');
 const { matchJob } = require('./lib/match');
 const { generate } = require('./lib/generate');
 const { extractCv } = require('./lib/extract');
+const jobsearch = require('./lib/jobsearch');
 
 loadEnv(path.join(__dirname, '.env'));
 
@@ -17,7 +18,8 @@ const SECURE_COOKIE = process.env.COOKIE_SECURE !== 'false';
 const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP !== 'false';
 const AI = { apiKey: process.env.ANTHROPIC_API_KEY || '', model: process.env.AI_MODEL || 'claude-sonnet-5-5' };
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const STATUSES = ['saved', 'ready', 'applied', 'interview', 'offer', 'rejected'];
+const STATUSES = ['found', 'saved', 'ready', 'applied', 'interview', 'offer', 'rejected'];
+const SEARCH = { joobleKey: process.env.JOOBLE_API_KEY || '', joobleHost: process.env.JOOBLE_HOST || 'jooble.org' };
 const MAX_BODY = 1024 * 1024;
 const BUILD = Date.now().toString(36);
 
@@ -87,6 +89,7 @@ function jobOut(row) {
 const PROFILE_FIELDS = { full_name: 200, headline: 300, phone: 50, contact_email: 200, linkedin_url: 500, city: 100, years_experience: 100, expected_salary: 100, notice_period: 100, work_authorization: 300, cv_text: 30000 };
 
 function createApp(db) {
+  jobsearch.migrate(db);
   function getProfile(userId) {
     let p = db.prepare('SELECT * FROM profiles WHERE user_id = ?').get(userId);
     if (!p) { db.prepare('INSERT INTO profiles (user_id) VALUES (?)').run(userId); p = db.prepare('SELECT * FROM profiles WHERE user_id = ?').get(userId); }
@@ -169,7 +172,7 @@ function createApp(db) {
 
     if (p === '/api/jobs') {
       if (method === 'GET') {
-        const rows = db.prepare('SELECT * FROM jobs WHERE user_id = ? ORDER BY updated_at DESC, id DESC').all(user.id);
+        const rows = db.prepare("SELECT * FROM jobs WHERE user_id = ? AND NOT (status = 'found' AND closed = 1) ORDER BY updated_at DESC, id DESC").all(user.id);
         return json(res, 200, rows.map((r) => jobOut({ ...r })));
       }
       if (method === 'POST') {
@@ -184,8 +187,21 @@ function createApp(db) {
       }
     }
 
+    if (p === '/api/search/settings') {
+      if (method === 'GET') return json(res, 200, { ...jobsearch.getSettings(db, user.id), jooble: Boolean(SEARCH.joobleKey) });
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        try { return json(res, 200, { ...jobsearch.saveSettings(db, user.id, b), jooble: Boolean(SEARCH.joobleKey) }); }
+        catch (e) { throw new HttpError(e.status || 500, e.message); }
+      }
+    }
+    if (p === '/api/search/run' && method === 'POST') {
+      if (auth.rateLimited('search:' + user.id, 3, 10 * 60e3)) throw new HttpError(429, 'انتظر قليلاً قبل تشغيل البحث مرة أخرى');
+      return json(res, 200, await jobsearch.runForUser(db, user.id, SEARCH));
+    }
+
     if (p === '/api/stats' && method === 'GET') {
-      const rows = db.prepare('SELECT status, COUNT(*) AS n FROM jobs WHERE user_id = ? GROUP BY status').all(user.id);
+      const rows = db.prepare("SELECT status, COUNT(*) AS n FROM jobs WHERE user_id = ? AND NOT (status = 'found' AND closed = 1) GROUP BY status").all(user.id);
       const out = Object.fromEntries(STATUSES.map((s) => [s, 0]));
       for (const r of rows) out[r.status] = r.n;
       return json(res, 200, out);
@@ -200,7 +216,7 @@ function createApp(db) {
         const match = matchJob(job.description, profile.cv_text);
         const g = await generate(job, profile, match, AI);
         db.prepare(`UPDATE jobs SET score = ?, matched = ?, missing = ?, summary = ?, cover_letter = ?, answers = ?,
-          status = CASE WHEN status = 'saved' THEN 'ready' ELSE status END, updated_at = datetime('now') WHERE id = ?`)
+          status = CASE WHEN status IN ('saved', 'found') THEN 'ready' ELSE status END, updated_at = datetime('now') WHERE id = ?`)
           .run(match.score, JSON.stringify(match.matched), JSON.stringify(match.missing), g.summary, g.cover_letter, JSON.stringify(g.answers), job.id);
         return json(res, 200, { ...jobOut(getJob(user.id, job.id)), source: g.source });
       }
@@ -269,6 +285,8 @@ function createApp(db) {
 if (require.main === module) {
   const db = openDb(DB_FILE);
   auth.purgeExpired(db);
+  jobsearch.migrate(db);
+  jobsearch.startScheduler(db, SEARCH);
   setInterval(() => auth.purgeExpired(db), 6 * 3600e3).unref();
   const server = http.createServer(createApp(db));
   server.listen(PORT, HOST, () => console.log(`SIUT listening on http://${HOST}:${PORT} (AI: ${AI.apiKey ? 'on' : 'off'})`));
