@@ -47,6 +47,9 @@ die()  { printf '\033[1;31mXX %s\033[0m\n' "$*" >&2; exit 1; }
 trap 'die "Failed at line $LINENO. Fix the error above and run the same command again."' ERR
 
 [[ $EUID -eq 0 ]] || die "Run as root (use sudo)."
+if [[ -n "$EMAIL" && ! "$EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]]; then
+  warn "'$EMAIL' is not a valid e-mail; continuing without one."; EMAIL=""
+fi
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || warn "This script targets Debian 12; detected ${PRETTY_NAME:-unknown}."
 
@@ -93,6 +96,18 @@ echo "$BRANCH" > "$ETC_DIR/branch"
 log "Running the test suite"
 (cd "$APP_DIR" && node --disable-warning=ExperimentalWarning --test test/*.test.js) >/tmp/siut-test.log 2>&1 \
   || { cat /tmp/siut-test.log; die "Tests failed — not deploying."; }
+
+# ---------------------------------------------------------------- port (never take a port another app uses)
+if [[ -f "$ETC_DIR/siut.env" ]] && grep -q '^PORT=' "$ETC_DIR/siut.env"; then
+  PORT=$(grep '^PORT=' "$ETC_DIR/siut.env" | cut -d= -f2)
+else
+  PORT=""
+  for p in 3000 3100 3200 3300 3400; do
+    ss -ltnH "( sport = :$p )" | grep -q . || { PORT=$p; break; }
+  done
+  [[ -n "$PORT" ]] || die "No free port found for the app."
+fi
+echo "App port: $PORT"
 
 # ---------------------------------------------------------------- config (created once, never overwritten)
 if [[ ! -f "$ETC_DIR/siut.env" ]]; then
@@ -240,7 +255,10 @@ server {
 }
 EOF
 ln -sf /etc/nginx/sites-available/siut /etc/nginx/sites-enabled/siut
-rm -f /etc/nginx/sites-enabled/default
+# Remove only the stock welcome page, never a site someone configured.
+if [[ -L /etc/nginx/sites-enabled/default ]] && grep -q "Default server configuration" /etc/nginx/sites-available/default 2>/dev/null; then
+  rm -f /etc/nginx/sites-enabled/default
+fi
 nginx -t
 systemctl enable nginx
 systemctl reload nginx || systemctl restart nginx
