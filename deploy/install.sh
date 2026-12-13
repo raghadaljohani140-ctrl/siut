@@ -57,7 +57,12 @@ fi
 log "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl ca-certificates gnupg git nginx sqlite3 certbot python3-certbot-nginx dnsutils
+if ss -ltnpH "( sport = :80 or sport = :443 )" | grep -q '"caddy"'; then
+  # Caddy owns ports 80/443 here: it will serve SIUT, so Nginx and Certbot are not needed.
+  apt-get install -y curl ca-certificates gnupg git sqlite3 dnsutils
+else
+  apt-get install -y curl ca-certificates gnupg git nginx sqlite3 certbot python3-certbot-nginx dnsutils
+fi
 
 need_node=1
 if command -v node >/dev/null; then
@@ -233,7 +238,41 @@ EOF
   /usr/local/bin/siut-duckdns && sleep 5 || warn "DuckDNS update failed — check the token."
 fi
 
-# ---------------------------------------------------------------- nginx
+# ---------------------------------------------------------------- web server
+# If Caddy already serves ports 80/443 (other sites on this server), add SIUT to Caddy
+# instead of Nginx. Caddy issues and renews the HTTPS certificate by itself.
+USE_CADDY=0
+scheme_override=""
+if ss -ltnpH "( sport = :80 or sport = :443 )" | grep -q '"caddy"'; then USE_CADDY=1; fi
+
+if [[ $USE_CADDY -eq 1 ]]; then
+  log "Caddy already serves this server - adding $DOMAIN to Caddy (other sites stay as they are)"
+  CADDYFILE=/etc/caddy/Caddyfile
+  [[ -f $CADDYFILE ]] || die "Caddy is running but $CADDYFILE was not found. Send a screenshot of: systemctl cat caddy"
+  # Nginx cannot share ports 80/443 with Caddy: make sure it never starts.
+  systemctl disable --now nginx >/dev/null 2>&1 || true
+  rm -f /etc/nginx/sites-enabled/siut
+  backup="$CADDYFILE.bak-siut-$(date +%Y%m%d%H%M%S)"
+  cp -a "$CADDYFILE" "$backup"
+  # Replace our own block if it exists, otherwise append it.
+  sed -i '/^# >>> siut >>>$/,/^# <<< siut <<<$/d' "$CADDYFILE"
+  printf '\n# >>> siut >>>\n%s {\n\tencode gzip\n\treverse_proxy 127.0.0.1:%s\n}\n# <<< siut <<<\n' "$DOMAIN" "$PORT" >> "$CADDYFILE"
+  if ! caddy validate --config "$CADDYFILE" --adapter caddyfile >/tmp/caddy-validate.log 2>&1; then
+    cp -a "$backup" "$CADDYFILE"
+    cat /tmp/caddy-validate.log
+    die "Caddy rejected the new config - restored the original Caddyfile, nothing changed."
+  fi
+  systemctl reload caddy
+  WITH_SSL=0   # certificate handled by Caddy
+  scheme_override=https
+  public_ip=$(curl -fsS -4 https://api.ipify.org || true)
+  dns_ip=$(dig +short A "$DOMAIN" @1.1.1.1 | tail -n1)
+  echo "Server IP: ${public_ip:-unknown} - $DOMAIN points to: ${dns_ip:-nothing}"
+  if [[ -n "$public_ip" && "$dns_ip" != "$public_ip" ]]; then
+    warn "$DOMAIN does not point to this server yet - set it at https://www.duckdns.org; Caddy gets the certificate as soon as it does."
+  fi
+  sleep 8
+else
 log "Configuring Nginx for $DOMAIN"
 cat > /etc/nginx/sites-available/siut <<EOF
 server {
@@ -286,6 +325,7 @@ if [[ $WITH_SSL -eq 1 ]]; then
   nginx -t && systemctl reload nginx
   systemctl enable --now certbot.timer 2>/dev/null || true
 fi
+fi
 
 # ---------------------------------------------------------------- GitHub Actions deploy access
 log "Preparing the GitHub Actions deploy account"
@@ -303,7 +343,7 @@ chown "$DEPLOY_USER:$DEPLOY_USER" "/home/$DEPLOY_USER/.ssh/authorized_keys"; chm
 
 # ---------------------------------------------------------------- final check
 log "Final check"
-scheme=http; [[ $WITH_SSL -eq 1 ]] && scheme=https
+scheme=http; [[ $WITH_SSL -eq 1 || "$scheme_override" == https ]] && scheme=https
 if curl -fsS --max-time 15 "$scheme://$DOMAIN/api/health"; then
   echo; log "SIUT is live at $scheme://$DOMAIN"
 else
