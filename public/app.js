@@ -432,8 +432,12 @@
   }
 
   function resultHtml(r) {
-    const hint = r.errors.length ? `<p class="err">${r.errors.map(esc).join('<br>')}</p>`
-      : !r.emails ? '<p class="muted">لا توجد إيميلات تنبيهات من لينكدإن في البريد حتى الآن. أول تنبيه يصل عادة خلال يوم من تفعيله.</p>' : '';
+    let hint = '';
+    if (r.errors.length) hint = `<p class="err">${r.errors.map(esc).join('<br>')}</p>`;
+    else if (!r.emails && r.linkedin_emails === undefined) hint = '<p class="muted">لا توجد إيميلات تنبيهات من لينكدإن في البريد حتى الآن.</p>';
+    else if (!r.emails && !r.linkedin_emails) hint = '<p class="notice">لم يصل <b>أي إيميل</b> من لينكدإن إلى هذا البريد خلال الأيام الماضية. تأكد أن البريد الأساسي في حساب لينكدإن هو نفس هذا البريد، وأن إيميلات «تنبيهات الوظائف» مفعّلة في إعدادات الإشعارات.</p>';
+    else if (!r.emails) hint = `<p class="notice">وصل ${r.linkedin_emails} إيميل من لينكدإن، لكن <b>ولا واحد منها تنبيه وظائف</b>. تأكد أن تنبيه الوظائف مفعّل وأن طريقة الإشعار تشمل «البريد الإلكتروني».</p>`;
+    if (r.in_spam) hint += `<p class="notice">${r.in_spam} من التنبيهات كانت في مجلد <b>الرسائل غير المرغوب فيها</b>. سيوت قرأها، لكن افتح واحداً منها في Gmail واضغط «ليست رسالة غير مرغوب فيها» حتى تصل للوارد.</p>`;
     return `<div class="row spread"><h2 class="flat">آخر جلب</h2><span class="muted">${esc(fmtDateTime(r.at))}</span></div>
       <div class="minis">
         <div class="mini"><b>${r.added}</b><span>وظائف جديدة</span></div>

@@ -56,6 +56,8 @@ test('falls back to the HTML part and ignores non-alert mail', () => {
 
 // A tiny fake IMAP server speaking just enough of the protocol.
 function fakeImap(messages, { password = 'abcdefghijklmnop' } = {}) {
+  const boxes = Array.isArray(messages) ? { all: messages } : messages;
+  let current = [];
   const seen = [];
   const server = net.createServer((sock) => {
     sock.write('* OK IMAP ready\r\n');
@@ -69,12 +71,12 @@ function fakeImap(messages, { password = 'abcdefghijklmnop' } = {}) {
         seen.push(line.replace(/LOGIN .*/, 'LOGIN ***'));
         const C = cmd.toUpperCase();
         if (C === 'LOGIN') sock.write(rest.join(' ').includes(`"${password}"`) ? `${tag} OK logged in\r\n` : `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n`);
-        else if (C === 'LIST') sock.write(`* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST (\\All \\HasNoChildren) "/" "[Gmail]/All Mail"\r\n${tag} OK done\r\n`);
-        else if (C === 'EXAMINE') sock.write(`* ${messages.length} EXISTS\r\n${tag} OK [READ-ONLY] selected\r\n`);
-        else if (C === 'SEARCH') sock.write(`* SEARCH ${messages.map((_, k) => k + 1).join(' ')}\r\n${tag} OK done\r\n`);
+        else if (C === 'LIST') sock.write(`* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST (\\All \\HasNoChildren) "/" "[Gmail]/All Mail"\r\n${boxes.junk ? '* LIST (\\HasNoChildren \\Junk) "/" "[Gmail]/Spam"\r\n' : ''}${tag} OK done\r\n`);
+        else if (C === 'EXAMINE') { current = rest.join(' ').includes('Spam') ? boxes.junk : boxes.all; sock.write(`* ${current.length} EXISTS\r\n${tag} OK [READ-ONLY] selected\r\n`); }
+        else if (C === 'SEARCH') sock.write(`* SEARCH ${current.map((_, k) => k + 1).join(' ')}\r\n${tag} OK done\r\n`);
         else if (C === 'FETCH') {
           for (const n of rest[0].split(',').map(Number)) {
-            const m = messages[n - 1];
+            const m = current[n - 1];
             sock.write(Buffer.concat([Buffer.from(`* ${n} FETCH (BODY[] {${m.length}}\r\n`), m, Buffer.from(')\r\n')]));
           }
           sock.write(`${tag} OK done\r\n`);
@@ -143,5 +145,20 @@ test('wrong app password gives a clear message', async () => {
     const none = setup();
     assert.match((await js.runForUser(none, 1)).errors[0], /اربط Gmail/);
     assert.throws(() => js.saveSettings(db, 1, { gmail_user: 'not-an-email' }), /غير صحيح/);
+  } finally { server.close(); }
+});
+
+test('reads alerts from Spam too and reports what reached the mailbox', async () => {
+  const other = Buffer.from('From: LinkedIn <messages-noreply@linkedin.com>\r\nSubject: You appeared in searches\r\nDate: Thu, 10 Dec 2026 06:00:00 +0000\r\nContent-Type: text/plain\r\n\r\nHello\r\n');
+  const { server, port } = await fakeImap({ all: [other], junk: [alertEmail({ jobs: [JOBS[0]] })] });
+  const db = setup();
+  try {
+    js.saveSettings(db, 1, { gmail_user: 'r@gmail.com', gmail_pass: 'abcdefghijklmnop' });
+    const r = await js.runForUser(db, 1, { imap: { host: '127.0.0.1', port, secure: false }, now: new Date('2026-12-13T06:00:00Z') });
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.linkedin_emails, 2);
+    assert.equal(r.emails, 1);
+    assert.equal(r.in_spam, 1);
+    assert.equal(r.added, 1);
   } finally { server.close(); }
 });
