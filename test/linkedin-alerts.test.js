@@ -46,6 +46,8 @@ test('falls back to the HTML part and ignores non-alert mail', () => {
   assert.equal(p.jobs[0].company, 'Acme Arabia');
   assert.equal(p.jobs[0].city, 'Madinah, Saudi Arabia');
   assert.equal(parseAlertEmail(alertEmail({ from: 'Someone <friend@gmail.com>', jobs: JOBS })).alert, false);
+  // Other LinkedIn job e-mails (e.g. recommended jobs) count too
+  assert.equal(parseAlertEmail(alertEmail({ from: 'LinkedIn <jobs-recommendations@linkedin.com>', jobs: JOBS })).jobs.length, 3);
   // An alert forwarded from Hotmail: sender is the Hotmail address, the body quotes LinkedIn's sender
   const fwd = alertEmail({ from: 'Raghad <A777999h@hotmail.com>', jobs: JOBS }).toString('latin1')
     .replace('Content-Transfer-Encoding: quoted-printable\r\n\r\n', 'Content-Transfer-Encoding: quoted-printable\r\n\r\nFrom: LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>\r\n\r\n');
